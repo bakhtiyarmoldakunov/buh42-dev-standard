@@ -1,0 +1,11 @@
+# Версии стенда (снято с DESKTOP-1JNQB5A, 03.12.2026; «?» — уточнить на компьютере командой из скобок)
+1С:Предприятие     8.5.1.1522, 32-бит, C:\Program Files (x86)\1cv8\8.5.1.1522   (дистрибутив ставит пользователь)
+TARDIS             1.8 (3.1.1.3), файловая база C:\Users\user\Documents\tardis
+Java               21, portable, C:\Tools\jdk                                    (java -version)
+BSL LS, bsl-context C:\Tools\1c-ai                                               (версия ? — по имени jar)
+METR               0.5.2, C:\Tools\1c-ai
+YAxUnit            25.12 (YAxUnit-25.12.cfe), C:\Tools\1c-ai
+Python             3.11.9 (для пользователя)
+Answer42           0.5.13 с патчем для файловой базы, C:\Tools\answer42
+Навыки 1С для TARDIS  из onec-ai-dev-bootstrap (github tarasov46) → C:\projects\tardis\.claude\skills
+Node, git, gh      ? (node -v, git --version, gh --version)

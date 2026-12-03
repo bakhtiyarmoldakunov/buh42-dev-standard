@@ -1,0 +1,22 @@
+{
+  "v8path": "C:\\Program Files (x86)\\1cv8\\8.5.1.1522\\bin",
+  "databases": [
+    {
+      "id": "tardis",
+      "name": "TARDIS, редакция 1.8 (3.1.1.3)",
+      "type": "file",
+      "path": "C:\\Users\\user\\Documents\\tardis",
+      "configSrc": "1c-config",
+      "verification": {
+        "controlYaxUnitModule": "ТТ_ЧатБоты_Почта"
+      },
+      "extensions": [
+        {
+          "name": "ТардисТесты",
+          "src": "tests/cfe/ТардисТесты"
+        }
+      ]
+    }
+  ],
+  "default": "tardis"
+}

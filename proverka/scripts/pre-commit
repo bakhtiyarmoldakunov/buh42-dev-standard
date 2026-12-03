@@ -1,0 +1,10 @@
+#!/bin/sh
+# Локальный хук buh42.crm (не в репозитории). Действует только в рабочих копиях C:\projects\buh42-crm-*:
+# коммит - только при отчете check-before-commit «готово к коммиту» с хешем текущего состояния (verify-ready.ps1).
+# Основная копия C:\projects\buh42-crm и любые другие пути - сразу успех, без проверок и вывода.
+top=$(git rev-parse --show-toplevel 2>/dev/null)
+case "$top" in
+  [Cc]:/projects/buh42-crm-*) ;;
+  *) exit 0 ;;
+esac
+exec powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:/Бух42/mcp-local/tools/verify-ready.ps1" -Worktree "$top"

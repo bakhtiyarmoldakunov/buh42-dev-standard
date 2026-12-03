@@ -1,0 +1,368 @@
+﻿param(
+    [Parameter(Mandatory = $true)][string]$Worktree,      # рабочая копия, например C:\projects\buh42-crm-2e-tax
+    [Parameter(Mandatory = $true)][string]$Base,          # базовая ветка, например origin/test
+    [string]$Review = '',                                 # отметка ревью: "<раунд>:<итог>", например "3:чисто"
+    [string]$FailingTest = '',                            # тест, который падал на старом коде (имя и как проверено)
+    [string]$MainLoadScript = '',                         # скрипт, приводящий основную конфигурацию локальной CRM к ветке
+    [switch]$SkipTests,
+    [ValidateSet('all', 'unit')][string]$TestScope = 'unit', # all - все модули Тест_*; unit - только юнит-модули (Тест_Юнит_*)
+    [switch]$KeepWork,                                    # не удалять рабочий каталог (логи 1С, отчеты анализатора)
+    [switch]$ReuseReport,                                 # шаги а-д - из последнего отчета ветки с тем же хешем; заново - только отметки е
+    [string]$Name = ''                                    # имя для отчета вместо ветки (например, шаг цепочки local/chain)
+)
+# Локальная проверка рабочей копии до коммита: файлы, BSL LS, CheckModules/CheckConfig, YaXUnit, запрещенное в диффе,
+# отметки о падающем тесте и ревью. Итог «готово к коммиту» - только если пройдены все шаги. Отчет - в reports.
+# В отчет не пишутся строки диффа: только имена файлов, номера строк и вид находки.
+# Ошибки нативных команд (git) проверяются по коду возврата; вывод git - в UTF-8 (пути с кириллицей).
+$ErrorActionPreference = 'Continue'
+[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+$OutputEncoding = [Console]::OutputEncoding
+$Tools = $PSScriptRoot
+$Root = Split-Path $Tools -Parent
+$Reports = Join-Path $Root 'reports'
+$Work = Join-Path $env:TEMP ('check-before-commit-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$Java = 'C:\Tools\jdk\jdk-21.0.12.1+1\bin\java.exe'
+$BslJar = 'C:\Tools\1c-ai\bsl-language-server-1.1.0-rc.5-exec.jar'
+$V8 = 'C:\Program Files (x86)\1cv8\8.5.4.1306\bin\1cv8.exe'
+$Ps32 = 'C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
+$Ib = 'C:\Users\user\Documents\tardis'
+$IbUser = 'Andrey_D_Beta'
+$Conn = @('DESIGNER', '/F', "`"$Ib`"", "/N`"$IbUser`"", '/DisableStartupDialogs')
+New-Item -ItemType Directory -Force $Work, $Reports | Out-Null
+$Utf8 = New-Object Text.UTF8Encoding $false
+
+function Invoke-GitText([string[]]$a) {
+    $o = & git -c core.quotepath=off -C $Worktree @a 2>$null
+    if ($LASTEXITCODE -ne 0) { throw "git $($a -join ' '): код $LASTEXITCODE" }
+    return $o
+}
+function Run-V8([string[]]$a, [string]$log, [int]$timeoutSec = 1800) {
+    $p = Start-Process -FilePath $V8 -ArgumentList ($a + @('/Out', "`"$log`"")) -PassThru -WindowStyle Hidden
+    if (-not $p.WaitForExit($timeoutSec * 1000)) { Stop-Process -Id $p.Id -Force; return -1 }
+    return $p.ExitCode
+}
+$Steps = [ordered]@{}
+$script:AllFailures = @()
+function Step([string]$name, [bool]$ok, [string]$text) { $Steps[$name] = [pscustomobject]@{ Ok = $ok; Text = $text } }
+
+# --- (а) файлы: изменения рабочей копии относительно базы, включая незакоммиченные и новые
+$branch = (Invoke-GitText @('rev-parse', '--abbrev-ref', 'HEAD')) -join ''
+if ($Name) { $branch = $Name }
+$changed = @(Invoke-GitText @('diff', '--name-only', $Base)) + @(Invoke-GitText @('ls-files', '--others', '--exclude-standard')) |
+    Where-Object { $_ } | Sort-Object -Unique
+$deleted = @(Invoke-GitText @('diff', '--name-only', '--diff-filter=D', $Base)) | Where-Object { $_ }
+$sha = [Security.Cryptography.SHA256]::Create()
+$sb = New-Object Text.StringBuilder
+foreach ($f in $changed) {
+    $full = Join-Path $Worktree $f
+    if (Test-Path -LiteralPath $full) { $h = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($full))) -replace '-' }
+    else { $h = 'deleted' }
+    [void]$sb.Append("$f`t$h`n")
+}
+$StateHash = ([BitConverter]::ToString($sha.ComputeHash($Utf8.GetBytes($sb.ToString()))) -replace '-').ToLower()
+$safeBranch = $branch -replace '[\\/:*?"<>|]', '_'
+$reused = $null
+if ($ReuseReport) {
+    $prev = Get-ChildItem $Reports -Filter "$safeBranch-*.json" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($prev) { $j = Get-Content $prev.FullName -Raw -Encoding UTF8 | ConvertFrom-Json; if ($j.Hash -eq $StateHash -and $j.Base -eq $Base) { $reused = $j } }
+}
+if ($reused) {
+    foreach ($st in $reused.Steps) { if ($st.Name -notlike 'е*' -and $st.Name -notlike 'д*' -and $st.Name -notlike 'ж*') { Step $st.Name ([bool]$st.Ok) ($st.Text + "`n(из отчета $($reused.Report))") } }
+    # Тесты: упавшие из прошлого отчета пересчитываются по текущему списку известных отказов среды.
+    if ($reused.PSObject.Properties['Failures'] -and $Steps.Contains('г. Тесты YaXUnit')) {
+        $script:AllFailures = @($reused.Failures)
+        $knownFile = Join-Path $Tools 'yaxunit-known-failures.txt'
+        $knownFail = if (Test-Path $knownFile) { @(Get-Content $knownFile -Encoding UTF8 | Where-Object { $_ }) } else { @() }
+        $newFail = @($script:AllFailures | Where-Object { $knownFail -notcontains $_ })
+        $g = $Steps['г. Тесты YaXUnit']
+        $keepOk = $g.Text -notmatch 'исключены измененные в ветке' -and $g.Text -match 'тестов: [1-9]'
+        $unconf = @($script:AllFailures | Where-Object { $knownFail -contains $_ })
+        Step 'г. Тесты YaXUnit' ($keepOk -and $newFail.Count -eq 0) ($g.Text + "`nпересчет по известным отказам среды: новых $($newFail.Count); не подтверждено (ждут базового прогона на test): $($unconf.Count)" +
+            $(if ($unconf.Count) { "`n  не подтверждено: " + ($unconf -join '; ') } else { '' }) +
+            $(if ($newFail.Count) { "`n" + (($newFail | Select-Object -First 30 | ForEach-Object { "  - $_" }) -join "`n") } else { '' }))
+    }
+} else {
+Step 'а. Файлы' ($changed.Count -gt 0) ("изменено файлов: $($changed.Count), удалено: $(@($deleted).Count), .bsl: " +
+    @($changed | Where-Object { $_ -like '*.bsl' }).Count)
+
+# --- (б) BSL LS по измененным .bsl: версия ветки и версия базы, новые замечания - разница
+$bsl = @($changed | Where-Object { $_ -like '*.bsl' -and (Test-Path -LiteralPath (Join-Path $Worktree $_)) })
+if ($bsl.Count -eq 0) { Step 'б. BSL LS' $true 'измененных .bsl нет' }
+else {
+    foreach ($kind in 'new', 'old') { New-Item -ItemType Directory -Force (Join-Path $Work "bsl-$kind") | Out-Null }
+    foreach ($f in $bsl) {
+        $n = Join-Path $Work "bsl-new\$f"; New-Item -ItemType Directory -Force (Split-Path $n) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $Worktree $f) $n
+        $old = & git -c core.quotepath=off -C $Worktree show "${Base}:$f" 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            $o = Join-Path $Work "bsl-old\$f"; New-Item -ItemType Directory -Force (Split-Path $o) | Out-Null
+            [IO.File]::WriteAllText($o, (($old -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $true))
+        }
+    }
+    $diag = @{}
+    $bslOk = $true
+    foreach ($kind in 'new', 'old') {
+        $src = Join-Path $Work "bsl-$kind"; $out = Join-Path $Work "bsl-rep-$kind"
+        New-Item -ItemType Directory -Force $out | Out-Null
+        $p = Start-Process -FilePath $Java -ArgumentList @('-Xmx4g', '-Dserver.port=0', '-jar', "`"$BslJar`"", 'analyze', '-q', '-s', "`"$src`"",
+            '-w', "`"$src`"", '-r', 'json', '-o', "`"$out`"") -PassThru -WindowStyle Hidden
+        if (-not $p.WaitForExit(1800000)) { Stop-Process -Id $p.Id -Force; $bslOk = $false; continue }
+        $json = Get-ChildItem $out -Filter *.json | Select-Object -First 1
+        $diag[$kind] = @{}
+        if ($json) {
+            $r = Get-Content $json.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($fi in $r.fileinfos) {
+                # Путь в отчете анализатора - URI; относительный путь берется от каталога src.
+                $lp = ([uri]$fi.path).LocalPath -replace '\\', '/'
+                $rel = $lp.Substring($lp.IndexOf('/src/') + 1)
+                foreach ($d in $fi.diagnostics) {
+                    # Числа в тексте (сложность 61 -> 62) не делают старое замечание новым.
+                    $key = "$rel|$($d.code)|$($d.message -replace '\d+', '#')"
+                    if (-not $diag[$kind].ContainsKey($key)) { $diag[$kind][$key] = New-Object Collections.ArrayList }
+                    [void]$diag[$kind][$key].Add([pscustomobject]@{ Line = $d.range.start.line + 1; Severity = $d.severity; Code = $d.code })
+                }
+            }
+        } else { $bslOk = $false }
+    }
+    # Новое замечание - сверх числа таких же (файл, правило, текст) в версии базы.
+    $new = New-Object Collections.ArrayList
+    if ($diag.ContainsKey('new')) {
+        foreach ($k in $diag['new'].Keys) {
+            $was = if ($diag['old'] -and $diag['old'].ContainsKey($k)) { $diag['old'][$k].Count } else { 0 }
+            $items = $diag['new'][$k] | Sort-Object Line
+            if ($items.Count -gt $was) { $items | Select-Object -Skip $was | ForEach-Object { [void]$new.Add([pscustomobject]@{ File = $k.Split('|')[0]; Line = $_.Line; Code = $_.Code; Severity = $_.Severity }) } }
+        }
+    }
+    # Блокируют существенные правила (ошибки, сложность, запросы в цикле, неиспользуемое, исключения, привилегированный
+    # режим, области, журнал); оформление и документирование - в отчете, но не блокируют. В тестах синтетические
+    # «секреты» (UsingHardcodeSecretInformation) - не блокируют. Форма без Form.xml рядом: реквизиты формы анализатор
+    # не видит - UnusedLocalVariable в модуле формы не блокирует.
+    $substantial = @('CognitiveComplexity', 'CyclomaticComplexity', 'CreateQueryInCycle', 'UnusedLocalVariable', 'UnusedParameters',
+        'MethodSize', 'MissingCodeTryCatchEx', 'SetPrivilegedMode', 'TryNumber', 'ExecuteExternalCode', 'UsingHardcodeSecretInformation',
+        'UsingHardcodeNetworkAddress', 'CodeOutOfRegion', 'NonExportMethodsInApiRegion', 'UsageWriteLogEvent', 'UnreachableCode',
+        'FunctionShouldHaveReturn', 'AllFunctionPathMustHaveReturn', 'EmptyCodeBlock', 'IfElseDuplicatedCodeBlock', 'DisableSafeMode')
+    $blocking = @($new | Where-Object { ($_.Code -in $substantial -or ($_.Severity -eq 'Error')) -and
+        -not ($_.Code -eq 'UsingHardcodeSecretInformation' -and $_.File -like 'src/extensions/Buh42_CRM_Tests/*') -and
+        -not ($_.Code -eq 'UnusedLocalVariable' -and $_.File -like '*/Form/Module.bsl') })
+    $lines = $new | Group-Object Code | Sort-Object Count -Descending | ForEach-Object { "$($_.Name): $($_.Count)" }
+    $detail = $blocking | Select-Object -First 40 | ForEach-Object { "  - $($_.File):$($_.Line) $($_.Code) ($($_.Severity))" }
+    Step 'б. BSL LS' ($bslOk -and $blocking.Count -eq 0) (("файлов: $($bsl.Count); новых замечаний: $($new.Count), блокирующих: $($blocking.Count)" +
+        $(if (-not $bslOk) { '; анализатор не завершился' } else { '' }) + "`n" + ($lines -join '; ') + "`n" + ($detail -join "`n")).Trim())
+}
+
+# --- загрузка в локальную CRM: расширения рабочей копии; основная конфигурация - скриптом, если ее файлы менялись
+$extNames = @($changed | Where-Object { $_ -like 'src/extensions/*' } | ForEach-Object { $_.Split('/')[2] } | Sort-Object -Unique)
+$mainChanged = @($changed | Where-Object { $_ -like 'src/configuration/*' }).Count -gt 0
+$loadOk = $true; $loadText = @()
+if ($mainChanged) {
+    if ($MainLoadScript -and (Test-Path $MainLoadScript)) {
+        $o = & $MainLoadScript 2>&1 | Out-String
+        $ok = $o -match 'load exit=0' -and $o -match 'updatedb exit=0'
+        $loadOk = $loadOk -and $ok; $loadText += "основная конфигурация: " + $(if ($ok) { 'загружена' } else { 'ошибка загрузки' })
+    } else { $loadOk = $false; $loadText += 'основная конфигурация изменена, но не загружена (нет -MainLoadScript)' }
+}
+# Оба расширения - из рабочей копии (состояние ветки целиком), даже если в ветке они не менялись.
+foreach ($e in @('Buh42_CRM_Agent', 'Buh42_CRM_Tests')) {
+    $dir = Join-Path $Worktree "src\extensions\$e"
+    if (-not (Test-Path $dir)) { continue }
+    $c1 = Run-V8 ($Conn + @('/LoadConfigFromFiles', "`"$dir`"", '-Extension', $e)) (Join-Path $Work "load-$e.log")
+    $c2 = if ($c1 -eq 0) { Run-V8 ($Conn + @('/UpdateDBCfg', '-Extension', $e)) (Join-Path $Work "upd-$e.log") } else { -2 }
+    $loadOk = $loadOk -and $c1 -eq 0 -and $c2 -eq 0; $loadText += "$e`: загрузка $c1, обновление $c2"
+}
+Step 'Загрузка в локальную CRM' $loadOk ($loadText -join '; ')
+
+# --- (в) CheckModules (основная и расширения) и CheckConfig (расширения; известные предупреждения - в базовом списке)
+$cm = @()
+$cmOk = $true
+foreach ($t in @(@{ N = 'основная'; A = @() }, @{ N = 'Buh42_CRM_Agent'; A = @('-Extension', 'Buh42_CRM_Agent') }, @{ N = 'Buh42_CRM_Tests'; A = @('-Extension', 'Buh42_CRM_Tests') })) {
+    $log = Join-Path $Work "cm-$($t.N).log"
+    $code = Run-V8 ($Conn + @('/CheckModules', '-ThinClient', '-Server', '-ExternalConnection') + $t.A) $log
+    $text = (Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) -join ' '
+    # Тестовое расширение: клиентский вызов движка YaXUnit не виден без расширения YAxUnit в режиме проверки - известное.
+    $known = $t.N -eq 'Buh42_CRM_Tests' -and $text -match 'ЮТИсполнительСлужебныйКлиент' -and ($text -split '\{').Count -le 2
+    $ok = $code -eq 0 -or $known
+    $cmOk = $cmOk -and $ok
+    $cm += "$($t.N): " + $(if ($code -eq 0) { 'ошибок нет' } elseif ($known) { 'только известное (ЮТИсполнительСлужебныйКлиент)' } else { "ошибки, код $code" })
+}
+$ccLog = Join-Path $Work 'checkconfig.log'
+[void](Run-V8 ($Conn + @('/CheckConfig', '-ConfigLogIntegrity', '-IncorrectReferences', '-ThinClient', '-Server', '-ExternalConnection',
+    '-ExtendedModulesCheck', '-CheckUseModality', '-CheckUseSynchronousCalls', '-UnreferenceProcedures', '-HandlersExistence',
+    '-EmptyHandlers', '-AllExtensions')) $ccLog)
+$baselineFile = Join-Path $Tools 'checkconfig-baseline.txt'
+$baseline = if (Test-Path $baselineFile) { Get-Content $baselineFile -Encoding UTF8 } else { @() }
+# Сообщение без номеров строк (они сдвигаются при правках); базовый список - сообщения, известные до правок.
+$ccAll = @(Get-Content $ccLog -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_ -match 'Buh42_CRM_Agent|Buh42_CRM_Tests' } |
+    ForEach-Object { ($_.Trim() -replace '\(\d+,\d+\)', '') } | Sort-Object -Unique)
+$ccNew = @($ccAll | Where-Object { $baseline -notcontains $_ })
+# «Возможно ошибочное свойство/параметр» - обращения расширения к объектам основной конфигурации и динамические
+# обращения: в отчете, но не блокируют; блокирует все остальное новое.
+$ccBlock = @($ccNew | Where-Object { $_ -notmatch 'Возможно ошибочн' })
+# Известные сообщения по модулям, которые изменены в ветке, - показываются отдельно (базовый список их не прячет).
+$changedModules = @($changed | Where-Object { $_ -match '/(CommonModules|Reports|InformationRegisters|Catalogs|DataProcessors)/([^/]+)/' } |
+    ForEach-Object { $Matches[2] } | Sort-Object -Unique)
+$ccKnownChanged = @($ccAll | Where-Object { $baseline -contains $_ } | Where-Object { $m = $_; @($changedModules | Where-Object { $m -match ('\.' + [regex]::Escape($_) + '\.') }).Count -gt 0 })
+Step 'в. CheckModules и CheckConfig' ($cmOk -and $ccBlock.Count -eq 0) (($cm -join '; ') + "; CheckConfig расширений: новых сообщений $($ccNew.Count) (блокирующих $($ccBlock.Count)), известных в измененных модулях $($ccKnownChanged.Count)" +
+    $(if ($ccNew.Count) { "`n" + (($ccNew | Select-Object -First 20 | ForEach-Object { "  - $_" }) -join "`n") } else { '' }))
+
+# --- (г) YaXUnit: тестовые модули рабочей копии (unit - Тест_Юнит_*, all - все Тест_*); Tormozit выключается и
+# включается обратно. Модуль, который не инициализируется в локальной CRM (ссылается на объекты основной конфигурации,
+# которых в копии нет), исключается из прогона с записью в отчет; исключение модуля, измененного в ветке, - провал шага.
+if ($SkipTests) { Step 'г. Тесты YaXUnit' $false 'пропущены (-SkipTests)' }
+else {
+    $mask = if ($TestScope -eq 'unit') { 'Тест_Юнит_*.xml' } else { 'Тест_*.xml' }
+    $mods = New-Object Collections.ArrayList
+    Get-ChildItem (Join-Path $Worktree 'src\extensions\Buh42_CRM_Tests\CommonModules') -Filter $mask | ForEach-Object { [void]$mods.Add($_.BaseName) }
+    $changedTests = @($changed | Where-Object { $_ -match 'Buh42_CRM_Tests/CommonModules/([^/]+)/' } | ForEach-Object { $Matches[1] } | Sort-Object -Unique)
+    $excluded = New-Object Collections.ArrayList
+    $rep = Join-Path $Work 'yax-report.xml'; $yaxLog = Join-Path $Work 'yax-log.txt'
+    & $Ps32 -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Tools 'tormozit.ps1') -Mode off | Out-Null
+    try {
+        for ($try = 1; $try -le 15 -and $mods.Count -gt 0; $try++) {
+            Remove-Item $rep, $yaxLog -ErrorAction SilentlyContinue
+            $cfg = @{ filter = @{ modules = @($mods) }; reportFormat = 'jUnit'; reportPath = $rep; closeAfterTests = $true; showReport = $false
+                exitCode = (Join-Path $Work 'yax-exit.txt'); logging = @{ enable = $true; file = $yaxLog } } | ConvertTo-Json -Depth 5
+            [IO.File]::WriteAllText((Join-Path $Work 'yax.json'), $cfg, $Utf8)
+            $p = Start-Process -FilePath $V8 -ArgumentList @('ENTERPRISE', '/F', "`"$Ib`"", "/N`"$IbUser`"", '/DisableStartupDialogs', '/DisableStartupMessages',
+                '/Out', "`"$(Join-Path $Work 'yax-out.log')`"", "/C`"RunUnitTests=$(Join-Path $Work 'yax.json')`"") -PassThru -WindowStyle Hidden
+            if (-not $p.WaitForExit(3600000)) { Stop-Process -Id $p.Id -Force; break }
+            if (Test-Path $rep) { break }
+            $bad = @(Get-Content $yaxLog -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object {
+                if ($_ -match 'Ошибка инициализации модуля: Buh42_CRM_Tests ОбщийМодуль\.([^.\s]+)\.Модуль') { $Matches[1] } } | Sort-Object -Unique)
+            if ($bad.Count -eq 0) { break }
+            foreach ($b in $bad) { [void]$mods.Remove($b); [void]$excluded.Add($b) }
+        }
+    } finally {
+        & $Ps32 -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Tools 'tormozit.ps1') -Mode on | Out-Null
+    }
+    $exclText = if ($excluded.Count) { "`nисключены (не инициализируются в локальной CRM): " + ($excluded -join ', ') } else { '' }
+    $exclChanged = @($excluded | Where-Object { $changedTests -contains $_ })
+    if (Test-Path $rep) {
+        [xml]$x = Get-Content $rep -Raw -Encoding UTF8
+        $suites = $x.SelectNodes("//*[local-name()='testsuite']")
+        $t = ($suites | Measure-Object -Property tests -Sum).Sum
+        $fl = ($suites | ForEach-Object { [int]$_.failures + [int]$_.errors } | Measure-Object -Sum).Sum
+        # Упавшие тесты: «известные» (tools\yaxunit-known-failures.txt - падают в локальной CRM-копии прода на всех ветках,
+        # в модулях, которые ветки не меняют) не блокируют; остальные - блокируют.
+        $failed = @($x.SelectNodes("//*[local-name()='failure' or local-name()='error']") | ForEach-Object { [string]$_.ParentNode.name } | Sort-Object -Unique)
+        $knownFile = Join-Path $Tools 'yaxunit-known-failures.txt'
+        $knownFail = if (Test-Path $knownFile) { @(Get-Content $knownFile -Encoding UTF8 | Where-Object { $_ }) } else { @() }
+        $newFail = @($failed | Where-Object { $knownFail -notcontains $_ })
+        $script:AllFailures = $failed
+        $fl = $newFail.Count
+        $names = $newFail | Select-Object -First 30 | ForEach-Object { "  - $_" }
+        Step 'г. Тесты YaXUnit' ($t -gt 0 -and $fl -eq 0 -and $exclChanged.Count -eq 0) ("область: $TestScope; модулей в прогоне: $($mods.Count), тестов: $t, упало новых: $fl, не подтверждено (падают в локальной копии прода во всех ветках, ждут базового прогона на test): $($failed.Count - $fl)" +
+            $(if ($failed.Count - $fl) { "`n  не подтверждено: " + ((@($failed | Where-Object { $knownFail -contains $_ })) -join '; ') } else { '' }) +
+            $exclText + $(if ($exclChanged.Count) { "`nисключены измененные в ветке: " + ($exclChanged -join ', ') } else { '' }) +
+            $(if ($fl) { "`n" + ($names -join "`n") } else { '' }))
+    } else { Step 'г. Тесты YaXUnit' $false ('отчета YaXUnit нет (тесты не запустились или не завершились)' + $exclText) }
+}
+
+}
+
+# --- (д) запрещенное в диффе: данные клиентов, секреты, правки только пробелов и переводов строк, чужие файлы
+$added = New-Object Collections.ArrayList   # (файл, строка, текст) - текст в отчет не пишется
+$cur = ''; $ln = 0
+foreach ($l in (Invoke-GitText @('diff', '-U0', '--no-color', $Base))) {
+    if ($l -match '^\+\+\+ b/(.*)$') { $cur = $Matches[1]; continue }
+    if ($l -match '^@@ -\d+(?:,\d+)? \+(\d+)') { $ln = [int]$Matches[1]; continue }
+    if ($l.StartsWith('+') -and -not $l.StartsWith('+++')) { [void]$added.Add(@($cur, $ln, $l.Substring(1))); $ln++ }
+}
+foreach ($f in (Invoke-GitText @('ls-files', '--others', '--exclude-standard'))) {
+    $full = Join-Path $Worktree $f
+    if ((Get-Item -LiteralPath $full).Length -gt 5MB) { continue }
+    $i = 0; foreach ($l in [IO.File]::ReadAllLines($full)) { $i++; [void]$added.Add(@($f, $i, $l)) }
+}
+function Test-InnChecksum([string]$v) {
+    $d = $v.ToCharArray() | ForEach-Object { [int]::Parse([string]$_) }
+    if ($d.Count -eq 10) {
+        $k = 2, 4, 10, 3, 5, 9, 4, 6, 8; $c = 0; for ($i = 0; $i -lt 9; $i++) { $c += $k[$i] * $d[$i] }
+        return ($c % 11 % 10) -eq $d[9]
+    }
+    $k1 = 7, 2, 4, 10, 3, 5, 9, 4, 6, 8; $k2 = 3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8; $c1 = 0; $c2 = 0
+    for ($i = 0; $i -lt 10; $i++) { $c1 += $k1[$i] * $d[$i] }
+    for ($i = 0; $i -lt 11; $i++) { $c2 += $k2[$i] * $d[$i] }
+    return (($c1 % 11 % 10) -eq $d[10]) -and (($c2 % 11 % 10) -eq $d[11])
+}
+$hashFile = Join-Path $Tools 'prod-names.sha256'   # SHA-256 имен баз прода (сами имена не хранятся)
+$prodHashes = @{}; if (Test-Path $hashFile) { Get-Content $hashFile | ForEach-Object { $prodHashes[$_.Trim()] = 1 } }
+$rules = @(
+    @{ N = 'пароль/токен/секрет со значением'; R = '(?i)(парол|password|passwd|token|токен|secret|секрет|apikey|api_key|bearer)\w*\s*[:=]\s*["''][^"''\s]{6,}' },
+    @{ N = 'заголовок авторизации'; R = '(?i)authorization["'']?\s*[:,=]\s*["''](basic|bearer)\s+[A-Za-z0-9+/=._-]{8,}' },
+    @{ N = 'строка соединения'; R = '(?i)(Srvr\s*=|Ref\s*=|Usr\s*=\s*"?[^";]+;\s*Pwd\s*=)' },
+    @{ N = 'адрес прода'; R = '(?i)https?://[^\s"''<>]*(42clouds|buh42)\.[a-z]+' }
+)
+$hits = New-Object Collections.ArrayList
+foreach ($a in $added) {
+    $text = $a[2]
+    if ($a[0] -like 'src/extensions/Buh42_CRM_Tests/*' -and $text -match 'synthetic') { continue }   # синтетика тестов
+    foreach ($r in $rules) { if ($text -match $r.R) { [void]$hits.Add("  - $($a[0]):$($a[1]) $($r.N)") } }
+    # ИНН - 10 или 12 цифр (не внутри шестнадцатеричных строк и UUID) с верной контрольной суммой: синтетические
+    # значения тестов ее обычно не проходят. КПП (9 цифр) без ИНН клиента не определяет - не проверяется.
+    foreach ($mm in [regex]::Matches($text, '(?<![0-9A-Fa-f-])(\d{12}|\d{10})(?![0-9A-Fa-f-])')) {
+        if (Test-InnChecksum $mm.Value) { [void]$hits.Add("  - $($a[0]):$($a[1]) ИНН (контрольная сумма верна)") }
+    }
+    if ($prodHashes.Count) {
+        foreach ($tok in ([regex]::Matches($text, '[A-Za-z0-9_\-]{4,}') | ForEach-Object { $_.Value.ToLower() })) {
+            $h = ([BitConverter]::ToString($sha.ComputeHash($Utf8.GetBytes($tok))) -replace '-').ToLower()
+            if ($prodHashes.ContainsKey($h)) { [void]$hits.Add("  - $($a[0]):$($a[1]) имя базы прода") }
+        }
+    }
+}
+# Файлы, где изменились только пробелы или переводы строк, и файлы вне src (чужие).
+$wsOnly = @()
+foreach ($f in (Invoke-GitText @('diff', '--name-only', $Base))) {
+    $real = Invoke-GitText @('diff', '--ignore-all-space', '--ignore-cr-at-eol', '--ignore-blank-lines', '--name-only', $Base, '--', $f)
+    if (-not $real) { $wsOnly += "  - $f" }
+}
+$eol = @()
+foreach ($f in (Invoke-GitText @('diff', '--name-only', $Base))) {
+    $n1 = @(Invoke-GitText @('diff', '--numstat', $Base, '--', $f)) -join ''; $n2 = @(Invoke-GitText @('diff', '--numstat', '--ignore-cr-at-eol', $Base, '--', $f)) -join ''
+    if ($n1 -ne $n2) { $eol += "  - $f (меняются переводы строк)" }
+}
+$foreign = @($changed | Where-Object { $_ -notlike 'src/*' } | ForEach-Object { "  - $_" })
+$dOk = $hits.Count -eq 0 -and $wsOnly.Count -eq 0 -and $eol.Count -eq 0 -and $foreign.Count -eq 0
+$dText = "данные клиентов и секреты: $($hits.Count); только пробелы/переводы строк: $($wsOnly.Count); смена переводов строк: $($eol.Count); файлы вне src: $($foreign.Count)" +
+    $(if (-not $prodHashes.Count) { '; список имен баз прода не задан (prod-names.sha256)' } else { '' })
+$all = @($hits) + $wsOnly + $eol + $foreign
+if ($all.Count) { $dText += "`n" + (($all | Select-Object -First 40) -join "`n") }
+Step 'д. Запрещенное в диффе' $dOk $dText
+
+# --- (ж) интеграционные тесты (Тест_* кроме Тест_Юнит_*): локальная CRM - копия прода, их модули ссылаются на объекты
+# основной конфигурации, которых в ней нет, поэтому локально они не запускаются - отдельная строка, не «пройдено».
+$integ = @(Get-ChildItem (Join-Path $Worktree 'src\extensions\Buh42_CRM_Tests\CommonModules') -Filter 'Тест_*.xml' |
+    Where-Object { $_.BaseName -notlike 'Тест_Юнит_*' })
+$objNames = @($changed | Where-Object { $_ -match '^src/(configuration|extensions/Buh42_CRM_Agent)/[^/]+/([^/.]+)' } |
+    ForEach-Object { $Matches[2] } | Where-Object { $_ -ne 'Ext' } | Sort-Object -Unique)
+$touch = 0
+foreach ($i in $integ) {
+    $mf = Join-Path $i.DirectoryName "$($i.BaseName)\Ext\Module.bsl"
+    if ((Test-Path $mf) -and ($objNames | Where-Object { Select-String -LiteralPath $mf -SimpleMatch -Quiet -Pattern ($_ + '.') })) { $touch++ }
+}
+Step 'ж. Интеграционные тесты' $false ("не запускались локально: модулей $($integ.Count), из них обращаются к измененным объектам $touch. " +
+    'Причина: локальная CRM - копия прода; полный набор идет только на тестовой базе, собранной из ветки, как на CI.')
+
+# --- (е) тест, падающий на старом коде, и независимое ревью - отметки человека/агента
+Step 'е1. Тест падает на старом коде' ([bool]$FailingTest) $(if ($FailingTest) { $FailingTest } else { 'не отмечено (-FailingTest): напоминание - тест должен падать без правки' })
+$revOk = $Review -match '^\d+\s*:\s*(чисто|clean|исправлено|fixed)'
+Step 'е2. Независимое ревью' $revOk $(if ($Review) { "раунд и итог: $Review" + $(if (-not $revOk) { ' (итог не «чисто»/«исправлено»)' } else { '' }) } else { 'не отмечено (-Review "<раунд>:<итог>") - не готово' })
+
+# --- отчет
+$ready = -not ($Steps.Values | Where-Object { -not $_.Ok })
+$date = Get-Date -Format 'yyyy-MM-dd_HHmm'
+$file = Join-Path $Reports "$safeBranch-$date.md"
+$md = @("# Проверка до коммита: $branch", '', "- Рабочая копия: $Worktree", "- База: $Base", "- Дата: $(Get-Date -Format 'yyyy-MM-dd HH:mm')",
+    "- Хеш состояния: $StateHash", "- BSL LS: $(Split-Path $BslJar -Leaf), правила по умолчанию (файла .bsl-language-server.json в репозитории нет)",
+    "- Итог: **$(if ($ready) { 'готово к коммиту' } else { 'не готово' })**", '', '| Шаг | Результат |', '|---|---|')
+foreach ($k in $Steps.Keys) { $md += "| $k | $(if ($Steps[$k].Ok) { 'пройден' } else { 'НЕ пройден' }) |" }
+$md += ''
+foreach ($k in $Steps.Keys) { $md += "## $k"; $md += ''; $md += $Steps[$k].Text; $md += '' }
+[IO.File]::WriteAllLines($file, $md, $Utf8)
+# Шаги в JSON - для -ReuseReport (тот же хеш - шаги а-д не повторяются).
+$stepsJson = @($Steps.Keys | ForEach-Object { @{ Name = $_; Ok = $Steps[$_].Ok; Text = $Steps[$_].Text } })
+[IO.File]::WriteAllText(($file -replace '[.]md$', '.json'), (@{ Hash = $StateHash; Base = $Base; Report = (Split-Path $file -Leaf); Steps = $stepsJson
+    Failures = @($script:AllFailures) } | ConvertTo-Json -Depth 5), $Utf8)
+if ($KeepWork) { "work=$Work" } else { Remove-Item -Recurse -Force -LiteralPath $Work -ErrorAction SilentlyContinue }
+"report=$file"
+"hash=$StateHash"
+"ready=$ready"
+foreach ($k in $Steps.Keys) { "$k=$(if ($Steps[$k].Ok) { 'ok' } else { 'FAIL' })" }

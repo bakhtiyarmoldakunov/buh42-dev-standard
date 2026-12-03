@@ -1,0 +1,24 @@
+# Local 1C connection registry and secrets
+.v8-project.json
+.env
+.env.*
+*.token
+*.secret
+
+# Tool downloads and generated evidence
+.tools/
+.onec-tools/
+.venv/
+build/
+out/
+logs/
+temp/
+tmp/
+*.jar
+*.cf
+*.cfe
+*.dt
+*.epf
+*.erf
+*.log
+*.junit.xml

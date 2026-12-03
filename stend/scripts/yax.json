@@ -1,0 +1,18 @@
+{
+ "filter": {
+  "modules": [
+   "Тест_Юнит_MCP",
+   "Тест_Юнит_ИмяОперацииПолученияОрганизаций",
+   "Тест_Юнит_ПараметрыПроверкиСтоимости"
+  ]
+ },
+ "reportFormat": "jUnit",
+ "reportPath": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\1c2394b16b587ece\\1d08e846-7109-414f-95c2-6755c5f16c20\\scratchpad\\yax-report.xml",
+ "closeAfterTests": true,
+ "showReport": false,
+ "exitCode": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\1c2394b16b587ece\\1d08e846-7109-414f-95c2-6755c5f16c20\\scratchpad\\yax-exit.txt",
+ "logging": {
+  "enable": true,
+  "file": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\1c2394b16b587ece\\1d08e846-7109-414f-95c2-6755c5f16c20\\scratchpad\\yax-log.txt"
+ }
+}
