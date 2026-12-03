@@ -1,5 +1,5 @@
 # Версии стенда (снято с DESKTOP-1JNQB5A, 03.12.2026; «?» — уточнить на компьютере командой из скобок)
-1С:Предприятие     8.5.1.1522, 32-бит, C:\Program Files (x86)\1cv8\8.5.1.1522   (дистрибутив ставит пользователь)
+1С:Предприятие     8.5.1.1522 (TARDIS) и 8.5.4.1306 (стенд CRM, dbgs для покрытия), 32-бит  (дистрибутив ставит пользователь)
 TARDIS             1.8 (3.1.1.3), файловая база C:\Users\user\Documents\tardis
 Java               21, portable, C:\Tools\jdk                                    (java -version)
 BSL LS, bsl-context C:\Tools\1c-ai                                               (версия ? — по имени jar)
@@ -9,3 +9,6 @@ Python             3.11.9 (для пользователя)
 Answer42           0.5.13 с патчем для файловой базы, C:\Tools\answer42
 Навыки 1С для TARDIS  из onec-ai-dev-bootstrap (github tarasov46) → C:\projects\tardis\.claude\skills
 Node, git, gh      ? (node -v, git --version, gh --version)
+Coverage41C        2.8.0, C:\Tools\1c-ai\coverage41c\Coverage41C-2.8.0 (см. proverka/coverage/README.md)
+1C:EDT             2026.2.2 — нужен Coverage41C (библиотеки отладки, Axiom JDK 25)
+SonarQube          установлен локально, в процессе не используется (решение №19: отложен)

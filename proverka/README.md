@@ -12,6 +12,7 @@
 | `yaxunit-known-failures.txt` | известные падения |
 | `make-prod-names.ps1` | хэши имён прод-объектов для проверки «нет данных клиентов» |
 | `tormozit.ps1` | вспомогательный |
+| `../coverage/` | покрытие тестами Coverage41C, см. `coverage/README.md` |
 
 Базовая линия CheckConfig (`checkconfig-baseline.txt`, 200 КБ) и `prod-names.sha256` в репозиторий не кладутся — собираются на месте.
 
