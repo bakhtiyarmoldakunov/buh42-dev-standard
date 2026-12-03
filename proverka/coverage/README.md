@@ -20,7 +20,7 @@ run-cov.ps1  -Ib <каталог> -W <worktree> -Out <файл.xml> [-NoCoverage
 coverage-check.ps1 -Base origin/test -Worktree <worktree> -Coverage <файл.xml>   # 0 всё покрыто, 1 есть непокрытое, 2 ошибка входа
 ```
 
-В репозитории пока только `load-cov.ps1`; `run-cov.ps1` и `coverage-check.ps1` перенести с основного компьютера.
+Все три скрипта лежат здесь. Пути в начале run-cov.ps1 и load-cov.ps1 рассчитаны на основной компьютер. Исключение строк Buh42_CRM_Tests из процента — следующая правка coverage-check.ps1.
 
 ## Проверено 03.12.2026
 

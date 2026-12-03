@@ -1,0 +1,49 @@
+﻿param([string]$Ib, [string]$W, [string]$Out, [switch]$NoCoverage)
+# Прогон юнит-тестов YAxUnit (Тест_Юнит_*) в копии базы стенда; с покрытием - через dbgs + Coverage41C.
+[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+$Bin = 'C:\Program Files (x86)\1cv8\8.5.4.1306\bin'
+$Cov = 'C:\Tools\1c-ai\coverage41c\Coverage41C-2.8.0\bin\Coverage41C.bat'
+$env:JAVA_HOME = 'C:\Program Files\1C\1CE\components\axiom-jdk-full-25.0.4+5-x86_64'   # плагины EDT 2026.2 собраны под Java 25
+$env:EDT_LOCATION = 'C:\Program Files\1C\1CE\components\1c-edt-2026.2.2+21-x86_64\plugins'
+$Url = 'http://127.0.0.1:1550'
+$Work = Join-Path (Split-Path $Ib) ('run-' + (Get-Date -Format 'HHmmss')); New-Item -ItemType Directory -Force $Work | Out-Null
+$mods = @(Get-ChildItem "$W\src\extensions\Buh42_CRM_Tests\CommonModules" -Filter 'Тест_Юнит_*.xml' | ForEach-Object BaseName)
+$cfg = @{ filter = @{ modules = $mods }; reportFormat = 'jUnit'; reportPath = "$Work\r.xml"; closeAfterTests = $true; showReport = $false
+    exitCode = "$Work\e.txt"; logging = @{ enable = $true; file = "$Work\y.txt" } } | ConvertTo-Json -Depth 5
+[IO.File]::WriteAllText("$Work\y.json", $cfg, (New-Object Text.UTF8Encoding $false))
+$a = @('ENTERPRISE', '/F', "`"$Ib`"", '/N"Andrey_D_Beta"', '/DisableStartupDialogs', '/DisableStartupMessages', '/AllowExecuteScheduledJobs', '-Off',
+    '/Out', "`"$Work\out.log`"", "/C`"RunUnitTests=$Work\y.json`"")
+$dbgs = $null; $cp = $null
+try {
+    if (-not $NoCoverage) {
+        $dbgs = Start-Process "$Bin\dbgs.exe" -ArgumentList @('--addr=127.0.0.1', '--port=1550') -PassThru -WindowStyle Hidden
+        Start-Sleep 3
+        $ext = foreach ($e in 'Buh42_CRM_Agent', 'Buh42_CRM_Bank', 'ApiMCP', 'Buh42_CRM_Tests') { "--extension=$e=extensions\$e" }
+        $cp = Start-Process cmd.exe -ArgumentList (@('/c', "`"`"$Cov`" start -i DefAlias -u $Url -P `"$W\src`" -s configuration $ext -o `"$Out`" > `"$Work\cov.log`" 2>&1`"")) -PassThru -WindowStyle Hidden
+        for ($i = 0; $i -lt 60 -and -not ((Get-Content "$Work\cov.log" -Raw -ErrorAction SilentlyContinue) -match '(?i)watching|started|ready|connected'); $i++) { Start-Sleep 2 }
+        "coverage41c: " + ((Get-Content "$Work\cov.log" -ErrorAction SilentlyContinue | Select-Object -Last 3) -join ' | ')
+        $a += @('/DEBUG', '-http', '-attach', '/DEBUGGERURL', $Url)
+    }
+    $t0 = Get-Date
+    $p = Start-Process "$Bin\1cv8.exe" -ArgumentList $a -PassThru -WindowStyle Hidden
+    if (-not $p.WaitForExit(2400000)) { 'TIMEOUT'; Stop-Process -Id $p.Id -Force }
+    "тесты: $([int]((Get-Date) - $t0).TotalSeconds) с, код $(Get-Content "$Work\e.txt" -ErrorAction SilentlyContinue)"
+    if (-not $NoCoverage) {
+        & cmd.exe /c "`"$Cov`" dump -i DefAlias -u $Url 2>&1"
+        Start-Sleep 5
+        & cmd.exe /c "`"$Cov`" stop -i DefAlias -u $Url 2>&1"
+        Start-Sleep 5
+        "покрытие: $(if (Test-Path $Out) { (Get-Item $Out).Length } else { 'нет файла' })"
+        Get-Content "$Work\cov.log" -ErrorAction SilentlyContinue | Select-Object -Last 8
+    }
+} finally {
+    if ($cp -and -not $cp.HasExited) { Get-CimInstance Win32_Process -Filter "ParentProcessId=$($cp.Id)" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Stop-Process -Id $cp.Id -Force -ErrorAction SilentlyContinue }
+    if ($dbgs -and -not $dbgs.HasExited) { Stop-Process -Id $dbgs.Id -Force }
+}
+if (Test-Path "$Work\r.xml") {
+    [xml]$x = Get-Content "$Work\r.xml" -Raw -Encoding UTF8
+    $tc = $x.SelectNodes("//*[local-name()='testcase']"); $bad = $x.SelectNodes("//*[local-name()='failure' or local-name()='error']")
+    "тестов: $($tc.Count), упало: $($bad.Count)"
+    $bad | Select-Object -First 15 | ForEach-Object { '  FAIL ' + $_.ParentNode.name }
+} else { 'отчета нет'; Get-Content "$Work\y.txt", "$Work\out.log" -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Last 15 }
+"work=$Work"
