@@ -1,4 +1,4 @@
-param([string]$Ib, [string]$W, [switch]$SnyatBezopasnyRezhim)
+﻿param([string]$Ib, [string]$W, [switch]$SnyatBezopasnyRezhim)
 # -Ib - каталог КОПИИ базы стенда (не файл .1CD). Убирает Tormozit и ТардисТесты, грузит основную конфигурацию и расширения рабочей копии.
 # -SnyatBezopasnyRezhim - снять безопасный режим у YAXUNIT и Buh42_CRM_Tests через COM. Только если пользователь
 #   сам, своими словами, разрешил снятие безопасного режима на копиях базы (правило проекта). Без ключа шаг пропускается.

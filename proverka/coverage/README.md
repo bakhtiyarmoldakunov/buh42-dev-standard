@@ -20,7 +20,7 @@ run-cov.ps1  -Ib <каталог> -W <worktree> -Out <файл.xml> [-NoCoverage
 coverage-check.ps1 -Base origin/test -Worktree <worktree> -Coverage <файл.xml>   # 0 всё покрыто, 1 есть непокрытое, 2 ошибка входа
 ```
 
-Все три скрипта лежат здесь. Пути в начале run-cov.ps1 и load-cov.ps1 рассчитаны на основной компьютер. Исключение строк Buh42_CRM_Tests из процента — следующая правка coverage-check.ps1.
+Все три скрипта лежат здесь. Пути в начале run-cov.ps1 и load-cov.ps1 рассчитаны на основной компьютер. Строки Buh42_CRM_Tests по умолчанию не считаются (`-IncludeTests` включает их). В load-cov.ps1 для прогона на копии передавать `-SnyatBezopasnyRezhim` (решение №22).
 
 ## Проверено 03.12.2026
 

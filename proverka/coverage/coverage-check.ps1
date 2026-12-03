@@ -1,7 +1,8 @@
 ﻿param(
     [Parameter(Mandatory = $true)][string]$Base,       # базовый коммит или ветка, например origin/test (берется merge-base с HEAD)
     [Parameter(Mandatory = $true)][string]$Worktree,   # рабочая копия (сравнивается ее текущее состояние, включая незакоммиченное)
-    [Parameter(Mandatory = $true)][string]$Coverage    # genericCoverage XML от Coverage41C, снятый на коде этой рабочей копии
+    [Parameter(Mandatory = $true)][string]$Coverage,   # genericCoverage XML от Coverage41C, снятый на коде этой рабочей копии
+    [switch]$IncludeTests                              # по умолчанию строки тестового расширения Buh42_CRM_Tests не считаются
 )
 # Покрытие измененных строк .bsl: каждая добавленная/измененная исполняемая строка должна быть выполнена тестами.
 # Исполняемость решает Coverage41C (lineToCover); строки модуля, которого нет в замере, считаются непокрытыми.
@@ -46,6 +47,7 @@ function Find-Cov([string]$rel) {
 
 $total = 0; $miss = New-Object Collections.ArrayList; $outside = New-Object Collections.ArrayList
 foreach ($f in $changed.Keys) {
+    if (-not $IncludeTests -and $f -match '(^|/)extensions/Buh42_CRM_Tests/') { continue }
     $m = Find-Cov $f
     if ($null -eq $m) { [void]$outside.Add($f) }
     foreach ($ln in $changed[$f]) {
