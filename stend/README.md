@@ -30,6 +30,8 @@
 - Answer42 0.5.13 с патчем для файловой базы собирается на месте по `docs/clean-machine.md` из onec-ai-dev-bootstrap (патч лежит там же, в `patches/`), копировать с другого компьютера не нужно. Вместо `py -3.11` — `C:\Tools\python311\python.exe`.
 - Навыки 1С: `cc-1c-skills` на ревизии `c9a551b8`, `switch.py claude-code --runtime powershell --project-dir <staging>`, из staging копировать выбранный список в `<проект>\.claude\skills`.
 - Платформу 1С, EDT и лицензии ставит пользователь с правами администратора.
+- Новая файловая база TARDIS из `1c-config` не проходит `/UpdateDBCfg`: «Длина ключа индекса превышает максимально допустимую» (регистр ЧатБоты_Файлы, индексируемый ресурс ID строка 500 вместе с измерениями). Размер страницы 32k не помогает. Для стенда исходники копируются в `C:\Бух42\stand-src\tardis-1c-config`, и в копии у ресурса ID ставится `DontIndex` (по согласию пользователя 04.12.2026). Репозиторий и прод не меняются.
+- Тесты TARDIS без METR: `1cv8c ENTERPRISE /F <база> /AllowExecuteScheduledJobs -Off /C"RunUnitTests=<yax.json>"`, в `yax.json` все модули `tests/cfe/ТардисТесты/CommonModules`, отчёт jUnit.
 
 ## Правила
 
