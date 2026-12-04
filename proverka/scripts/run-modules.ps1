@@ -27,8 +27,9 @@ foreach ($tc in $x.SelectNodes("//*[local-name()='testcase']")) {
     $bad = $tc.SelectNodes("*[local-name()='failure' or local-name()='error']")
     if ($bad.Count -and ($Filter -eq '' -or $tc.name -like "*$Filter*")) {
         $m = ($bad[0].GetAttribute('message') + ' ' + $bad[0].InnerText) -replace '\s+', ' '
-        "FAIL $($tc.name)`n     $($m.Substring(0, [Math]::Min(500, $m.Length)))"
+        "FAIL $($tc.name)`n     $($m.Substring(0, [Math]::Min(1500, $m.Length)))"
     }
 }
+foreach ($s in $x.SelectNodes("//*[local-name()='testsuite']")) { "модуль $($s.name): $($s.SelectNodes("*[local-name()='testcase']").Count)" }
 "тестов: $($x.SelectNodes("//*[local-name()='testcase']").Count)"
 Remove-Item -Recurse -Force -LiteralPath $Work -ErrorAction SilentlyContinue
