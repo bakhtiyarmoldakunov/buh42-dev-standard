@@ -12,3 +12,13 @@ Node, git, gh      ? (node -v, git --version, gh --version)
 Coverage41C        2.8.0, C:\Tools\1c-ai\coverage41c\Coverage41C-2.8.0 (см. proverka/coverage/README.md)
 1C:EDT             2026.2.2 — нужен Coverage41C (библиотеки отладки, Axiom JDK 25)
 SonarQube          установлен локально, в процессе не используется (решение №19: отложен)
+
+# 42BISH-001008 (второй компьютер, 04.12.2026): папки на D:, на C: ссылки-переходы C:\Tools, C:\projects, C:\Бух42
+Java               Temurin 21.0.13.1, D:\Tools\jdk
+BSL LS             1.1.0-rc.5; bsl-context 0.3.2; METR 0.5.2; YAxUnit 25.12 — SHA256 совпали с onec-ai-dev-bootstrap/docs/toolchain.md
+Python             3.11.9 (пакет NuGet), D:\Tools\python311
+Answer42           0.5.13 + patches/answer42-v0.5.13-desktop-file.patch, D:\Tools\answer42
+Coverage41C        2.8.0, D:\Tools\1c-ai\coverage41c\Coverage41C-2.8.0
+cc-1c-skills       c9a551b8156fa72ed85e44fd271961d94df87251, D:\Tools\cc-1c-skills
+git 2.41.0 и node 24.19.0 уже стояли; gh 2.106.1, D:\Tools\gh
+1С:Предприятие, 1C:EDT  ставит пользователь

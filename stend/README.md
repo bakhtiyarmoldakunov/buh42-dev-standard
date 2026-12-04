@@ -12,6 +12,25 @@
 
 Скрипты написаны под пути основного компьютера (`C:\Бух42\mcp-local`); на новом компьютере держать те же пути.
 
+## Компьютер с малым диском C: или без прав администратора
+
+Проверено на 42BISH-001008 (04.12.2026): на C: 10 ГБ свободно, учётная запись без прав администратора, проекты на D:.
+
+- Папки кладутся на D:, а на C: делаются ссылки-переходы (права администратора не нужны), чтобы скрипты работали без правок:
+  ```
+  mkdir D:\Tools, D:\Бух42
+  cmd /c mklink /J C:\Tools D:\Tools
+  cmd /c mklink /J C:\projects D:\projects
+  cmd /c mklink /J C:\Бух42 D:\Бух42
+  ```
+- Навыки и агенты: сначала создать `%USERPROFILE%\.claude\skills` и `agents`, потом копировать каждую папку навыка отдельно (`Copy-Item <src>\* <dst>\` в несуществующую папку сваливает файлы в одну кучу).
+- Java 21: архив Temurin (`https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jdk/hotspot/normal/eclipse`) распаковать в `C:\Tools\jdk`, `JAVA_HOME` и `PATH` пользователя.
+- Python 3.11.9: установщик python.org без прав администратора падает (код 3, 0x80070642). Ставить переносимый пакет NuGet: `https://www.nuget.org/api/v2/package/python/3.11.9`, папку `tools` из архива — в `C:\Tools\python311`. venv и pip в нём работают.
+- gh: архив `gh_*_windows_amd64.zip` с GitHub в `C:\Tools\gh`.
+- Answer42 0.5.13 с патчем для файловой базы собирается на месте по `docs/clean-machine.md` из onec-ai-dev-bootstrap (патч лежит там же, в `patches/`), копировать с другого компьютера не нужно. Вместо `py -3.11` — `C:\Tools\python311\python.exe`.
+- Навыки 1С: `cc-1c-skills` на ревизии `c9a551b8`, `switch.py claude-code --runtime powershell --project-dir <staging>`, из staging копировать выбранный список в `<проект>\.claude\skills`.
+- Платформу 1С, EDT и лицензии ставит пользователь с правами администратора.
+
 ## Правила
 
 - Тесты — с `/AllowExecuteScheduledJobs -Off`.

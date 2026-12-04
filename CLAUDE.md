@@ -6,6 +6,8 @@
 
 Делай по шагам, после каждого шага коротко сообщай результат. Ничего не ставь на прод и не трогай рабочие базы клиентов.
 
+Если на C: мало места или нет прав администратора — сначала раздел «Компьютер с малым диском C:» в `stend/README.md` (папки на D:, ссылки-переходы с C:, Python из NuGet).
+
 1. **Навыки и агенты.** Скопируй `.claude/skills/*` в `%USERPROFILE%\.claude\skills\`, `.claude/agents/*` в `%USERPROFILE%\.claude\agents\`. Навыки 1С для TARDIS (form-*, meta-*, db-*, metr-yaxunit-runbook и др.) ставятся из onec-ai-dev-bootstrap (github tarasov46) в `C:\projects\tardis\.claude\skills`. Агенты: analyst-1c (постановка, только чтение), tester-1c (тесты YAxUnit по постановке, правит только тесты), reviewer-1c (ревью, только чтение).
 2. **Инструменты.** Поставь версии из `stend/versions.txt` (платформа 1С, Java 21 portable в `C:\Tools\jdk`, BSL Language Server и bsl-context в `C:\Tools\1c-ai`, METR, YAxUnit .cfe, Python 3.11, Answer42). Дистрибутив платформы 1С и лицензии пользователь ставит сам — попроси его.
 3. **Репозитории.** Рабочий git (GitLab, Бух42.CRM) и `C:\projects\tardis` клонирует пользователь своими учётками. Для каждой задачи — свой `git worktree` (`C:\projects\tardis-<задача>`), в общей папке ветки не переключать.
