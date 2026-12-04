@@ -9,7 +9,13 @@ $Out = Join-Path $Dir 'baseline.1CD'
 $Sha = '60F4DB0EE7340434C146641196994141E2F286009B4BFF011AA6B2499C8E19BE'
 New-Item -ItemType Directory -Force $Dir | Out-Null
 
-$cred = "protocol=https`nhost=gitlab.com`n`n" | git credential fill 2>$null
+# Запрос в git через файл и cmd, а не конвейер PowerShell: в Windows PowerShell 5.1 и конвейер, и StandardInput
+# могут добавить BOM, и git отвечает «credential missing protocol field» (42BISH-001008, 04.12.2026).
+# В файле запроса секрета нет.
+$req = Join-Path $env:TEMP 'gitlab-cred-request.txt'
+[IO.File]::WriteAllText($req, "protocol=https`nhost=gitlab.com`n`n", (New-Object Text.ASCIIEncoding))
+$cred = & cmd.exe /d /c "git credential fill < `"$req`" 2>nul"
+[IO.File]::Delete($req)
 $secret = ($cred | Where-Object { $_ -like 'password=*' } | Select-Object -First 1) -replace '^password=', ''
 $cred = $null
 if (-not $secret) { throw 'В хранилище git нет учетных данных для gitlab.com' }
