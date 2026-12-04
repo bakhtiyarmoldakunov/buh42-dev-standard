@@ -1,11 +1,11 @@
-﻿param([string]$CrmUser = '')
+﻿param([string]$CrmUser = '', [string]$Ib = 'C:\Бух42\mcp-local\crm')
 # Копия CRM стенда: внешние адреса -> 127.0.0.1, секреты -> пусто. Запись с ОбменДанными.Загрузка (без обработчиков). Значения не выводятся.
 function P($o, $n) { ,[System.__ComObject].InvokeMember($n, [Reflection.BindingFlags]::GetProperty, $null, $o, $null) }
 function M($o, $n, $a = @()) { ,[System.__ComObject].InvokeMember($n, [Reflection.BindingFlags]::InvokeMethod, $null, $o, $a) }
 function S($o, $n, $v) { [void][System.__ComObject].InvokeMember($n, [Reflection.BindingFlags]::SetProperty, $null, $o, @($v)) }
 function Err($e) { (($e.Exception.InnerException, $e.Exception | ? { $_ } | Select -First 1).Message -replace '\s+', ' ') }
 $c = New-Object -ComObject 'V85.COMConnector'
-$t = $c.Connect('File="C:\Бух42\mcp-local\crm";Usr="' + $CrmUser + '";')
+$t = $c.Connect('File="' + $Ib + '";Usr="' + $CrmUser + '";')
 $placeholder = 'C:\Бух42\mcp-local\agent-placeholder.txt'
 
 function Get-NewValue([string]$v, [string]$action) {

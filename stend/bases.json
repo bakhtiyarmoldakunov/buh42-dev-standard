@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "comment": "Тестовые базы стенда. Файлы баз лежат в закрытом реестре пакетов GitLab (не в git), здесь только список. Разворачивает stend/scripts/get-bases.ps1. Данных клиентов в базах нет.",
+  "registryProject": "buh42/buh42-crm",
+  "cache": "C:\\Бух42\\cache\\bases",
+  "bases": [
+    {
+      "id": "crm",
+      "purpose": "Стенд Бух42.CRM: юнит-тесты Тест_Юнит_*, покрытие, MCP",
+      "package": "buh42-crm-test-baseline",
+      "version": "2026.10.14-60f4db0e",
+      "file": "baseline.1CD",
+      "sha256": "60F4DB0EE7340434C146641196994141E2F286009B4BFF011AA6B2499C8E19BE",
+      "target": "C:\\Бух42\\mcp-local\\crm",
+      "platform": "8.5.1.1522",
+      "user": "claude",
+      "after": "загрузить src/configuration и расширения YAXUNIT, Buh42_CRM_Agent, Buh42_CRM_Bank, Buh42_CRM_Tests из рабочей копии; isolate-crm.ps1 -CrmUser claude"
+    },
+    {
+      "id": "tardis",
+      "purpose": "TARDIS (та же система, репозиторий GitHub Buh42): тесты ТардисТесты",
+      "package": "buh42-crm-test-baseline",
+      "version": "2026.10.14-60f4db0e",
+      "file": "baseline.1CD",
+      "sha256": "60F4DB0EE7340434C146641196994141E2F286009B4BFF011AA6B2499C8E19BE",
+      "target": "C:\\Бух42\\bases\\tardis",
+      "platform": "8.5.1.1522",
+      "user": "claude",
+      "after": "загрузить копию 1c-config, где у ресурса ID регистра ЧатБоты_Файлы DontIndex (как в buh42-crm с прода; иначе /UpdateDBCfg падает на длине индекса), и расширение ТардисТесты (tests/cfe/ТардисТесты), YAXUNIT; isolate по образцу crm; путь базы в .v8-project.json"
+    },
+    { "id": "bp",  "purpose": "MCP: Бухгалтерия предприятия (демо)",       "package": "buh42-test-demo-bases", "version": null, "file": "bp.1CD",  "sha256": null, "target": "C:\\Бух42\\mcp-local\\bp",  "status": "не загружена: загрузить с первого компьютера" },
+    { "id": "ut",  "purpose": "MCP: Управление торговлей (демо DemoTrd)",  "package": "buh42-test-demo-bases", "version": null, "file": "ut.1CD",  "sha256": null, "target": "C:\\Бух42\\mcp-local\\ut",  "status": "не загружена: загрузить с первого компьютера" },
+    { "id": "unf", "purpose": "MCP: УНФ (демо SmallBusinessDemo)",         "package": "buh42-test-demo-bases", "version": null, "file": "unf.1CD", "sha256": null, "target": "C:\\Бух42\\mcp-local\\unf", "status": "не загружена: загрузить с первого компьютера" },
+    { "id": "zup", "purpose": "MCP: ЗУП (демо DemoHRM)",                   "package": "buh42-test-demo-bases", "version": null, "file": "zup.1CD", "sha256": null, "target": "C:\\Бух42\\mcp-local\\zup", "status": "не загружена: загрузить с первого компьютера" },
+    { "id": "ka",  "purpose": "MCP: Комплексная автоматизация (демо)",     "package": "buh42-test-demo-bases", "version": null, "file": "ka.1CD",  "sha256": null, "target": "C:\\Бух42\\mcp-local\\ka",  "status": "не загружена: загрузить с первого компьютера" }
+  ]
+}
