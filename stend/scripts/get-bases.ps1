@@ -31,7 +31,7 @@ foreach ($b in $Manifest.bases) {
         if ((Get-FileHash $part -Algorithm SHA256).Hash -ne $b.sha256) { Remove-Item $part; throw "$($b.id): SHA256 не совпал, файл удалён" }
         Move-Item $part $cached -Force
     }
-    $db = Join-Path $b.target '1Cv8.1CD'
+    $db = Join-Path $b.target $(if ($b.targetFile) { $b.targetFile } else { '1Cv8.1CD' })   # targetFile - не база, а файл (расширение .cfe)
     if (Test-Path $db) {
         if (-not $Replace) { "$($b.id): уже есть $db - не трогаю (для замены -Replace)"; continue }
         $old = "$db.old-" + (Get-Date -Format 'yyyyMMdd-HHmmss'); Rename-Item $db $old; "$($b.id): прежняя база сохранена как $old"

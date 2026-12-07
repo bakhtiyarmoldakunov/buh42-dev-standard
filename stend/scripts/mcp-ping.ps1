@@ -1,0 +1,24 @@
+﻿param([string]$Out = 'C:\Бух42\mcp-local\reports')
+# Проверка ответа MCP на локальных публикациях стенда: health, tools/list, tools/call get_infobase_info.
+# Демо-пользователи копий баз с пустым паролем; учетные данные не печатаются.
+$users = [ordered]@{ bp = 'Администратор'; ut = 'Администратор'; unf = 'Администратор'; zup = 'Савинская З.Ю. (Системный программист)'; ka = 'Администратор' }
+function Rpc($b, $json) {
+  $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($users[$b] + ':'))
+  $r = Invoke-WebRequest "http://127.0.0.1:8042/$b-int/hs/mcp/rpc" -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($json)) `
+    -ContentType 'application/json; charset=utf-8' -Headers @{ Authorization = "Basic $auth" } -UseBasicParsing -TimeoutSec 300
+  [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+}
+foreach ($b in $users.Keys) {
+  try { $h = Invoke-WebRequest "http://127.0.0.1:8042/$b-int/hs/mcp/health" -UseBasicParsing -TimeoutSec 300; $hs = "health $($h.StatusCode)" }
+  catch { $hs = 'health ' + $(if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { $_.Exception.Message }) }
+  try {
+    $tl = Rpc $b '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+    [IO.File]::WriteAllText("$Out\tools-$b-86.json", $tl, (New-Object Text.UTF8Encoding $false))
+    $n = ([regex]::Matches($tl, '"name"\s*:')).Count
+    $ii = Rpc $b '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_infobase_info","arguments":{}}}'
+    [IO.File]::WriteAllText("$Out\infobase-$b-86.json", $ii, (New-Object Text.UTF8Encoding $false))
+    $ver = [regex]::Match($ii, '(?i)(extension_?version|версия_?расширения|mcp_?version)\\?"\s*:\s*\\?"([^"\\]+)').Groups[2].Value
+    $err = [regex]::Match($ii, '"isError"\s*:\s*true').Success
+    "${b}: $hs; tools/list ok (имён ~$n); get_infobase_info " + $(if ($err) { 'isError' } else { 'ok' }) + "; версия в ответе: $ver; байт $($ii.Length)"
+  } catch { "${b}: $hs; ОШИБКА " + $(if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { '' }) + ' ' + $_.Exception.Message }
+}

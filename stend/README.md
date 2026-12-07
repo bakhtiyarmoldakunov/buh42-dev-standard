@@ -9,6 +9,9 @@
    - Развёртывание CRM: `scripts/crm-setup.ps1`, изоляция от внешних сервисов: `scripts/isolate-crm.ps1` (очищает токены и адреса в копии), проверка изоляции `scripts/isolation-audit.ps1`.
    - Юнит-тесты: `scripts/run-ut.ps1`, настройки YAxUnit `scripts/yax.json`.
    - Проверка стенда: `scripts/stand-check.ps1`, `stand-check2.ps1`.
+   - Базы MCP и расширение MCP 1.0.0.86 одной командой: `scripts/get-bases.ps1` (список в `bases.json`: ut, unf, zup, ka и `mcp-ext` — файл .cfe в `C:\Бух42\mcp-local\releases`). Демо-БП в реестре нет.
+   - Дальше по порядку: `update86.ps1` (расширение 1.0.0.86 в базы; в выложенных базах прежняя версия), `setup-iis.ps1`, `set-mcp-pass.ps1 -CrmUser claude -McpLogin <логин>` (служебный пользователь MCP во всех базах и константа CRM; пароль случайный, не выводится; без БП — `set-mcp-pass-one.ps1` по одной базе), `link-catalog-user.ps1`, `crm-ka.ps1` (база ka в CRM), проверка `mcp-ping.ps1`.
+   - Прочее для MCP: `tech-user.ps1`, `rotate-mcp-pass.ps1` (смена пароля), `tpl-list.ps1`/`tpl-add.ps1` (сервисные операции в копии CRM), `log-tail.ps1` (журнал CRM), `orgs.ps1` (организации через MCP).
 
 Скрипты написаны под пути основного компьютера (`C:\Бух42\mcp-local`); на новом компьютере держать те же пути.
 
