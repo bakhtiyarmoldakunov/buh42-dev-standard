@@ -15,4 +15,4 @@
 | [mcp-perenos.md](mcp-perenos.md) | Перенос сервисных операций Бух42.CRM на MCP | 70 (54 ваших, 16 Claude) | 22 (15 вопросов + 7 решений Claude на подтверждение) |
 | [mcp-00111-osobennosti-ucheta.md](mcp-00111-osobennosti-ucheta.md) | 00111 «Особенности учета» через MCP | 14 (1 ваше, 10 Claude, 3 вопроса) | 5 (3 вопроса + 2 решения Claude) |
 | [mcp-00097-udovletvorennost-klienta.md](mcp-00097-udovletvorennost-klienta.md) | 00097 «Удовлетворённость клиента» через MCP | 8 (1 ваше, 7 Claude) | 5 (решения Claude 1, 2, 4, 6, 7) |
-| [mcp-00046-ekspress-proverka.md](mcp-00046-ekspress-proverka.md) | 00046 «Экспресс-проверка ведения учёта» через MCP | 14 (1 ваше, 9 Claude, 4 вопроса) | 9 (4 вопроса + решения Claude 2, 3, 5, 13, 14) |
+| [mcp-00046-ekspress-proverka.md](mcp-00046-ekspress-proverka.md) | 00046 «Экспресс-проверка ведения учёта» через MCP | 19 (2 ваших, 12 Claude, 5 вопросов) | 10 (5 вопросов + решения Claude 2, 3, 5, 13, 14) |
