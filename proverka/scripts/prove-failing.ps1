@@ -12,9 +12,9 @@
 $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
 $Tools = $PSScriptRoot
-$V8 = 'C:\Program Files (x86)\1cv8\8.5.4.1306\bin\1cv8.exe'
+$V8 = Join-Path $(if ($env:BUH42_V8_BIN) { $env:BUH42_V8_BIN } else { 'C:\Program Files (x86)\1cv8\8.5.4.1306\bin' }) '1cv8.exe'
 $Ps32 = 'C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
-$Ib = 'C:\Users\user\Documents\tardis'; $IbUser = 'Andrey_D_Beta'
+$Ib = $(if ($env:BUH42_CRM_IB) { $env:BUH42_CRM_IB } else { 'C:\Users\user\Documents\tardis' }); $IbUser = $(if ($env:BUH42_CRM_USER) { $env:BUH42_CRM_USER } else { 'Andrey_D_Beta' })
 $Conn = @('DESIGNER', '/F', "`"$Ib`"", "/N`"$IbUser`"", '/DisableStartupDialogs')
 $Work = Join-Path $env:TEMP ('prove-failing-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force $Work | Out-Null
@@ -35,7 +35,7 @@ function Load-All([string]$tag) {
 function Run-Tests([string]$tag) {
     $rep = "$Work\yax-$tag.xml"
     $cfg = @{ filter = @{ modules = @($Modules -split ',') }; reportFormat = 'jUnit'; reportPath = $rep; closeAfterTests = $true; showReport = $false
-        exitCode = "$Work\yax-$tag-exit.txt"; logging = @{ enable = $true; file = "$Work\yax-$tag-log.txt" } } | ConvertTo-Json -Depth 5
+        exitCode = "$Work\yax-$tag-exit.txt"; logging = @{ enable = (-not $env:BUH42_YAX_NOLOG); file = "$Work\yax-$tag-log.txt" } } | ConvertTo-Json -Depth 5
     [IO.File]::WriteAllText("$Work\yax-$tag.json", $cfg, $Utf8)
     & $Ps32 -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Tools 'tormozit.ps1') -Mode off | Out-Null
     try {

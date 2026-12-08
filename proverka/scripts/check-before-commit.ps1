@@ -21,12 +21,12 @@ $Tools = $PSScriptRoot
 $Root = Split-Path $Tools -Parent
 $Reports = Join-Path $Root 'reports'
 $Work = Join-Path $env:TEMP ('check-before-commit-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-$Java = 'C:\Tools\jdk\jdk-21.0.12.1+1\bin\java.exe'
+$Java = $(if ($env:BUH42_JAVA) { $env:BUH42_JAVA } else { 'C:\Tools\jdk\jdk-21.0.12.1+1\bin\java.exe' })
 $BslJar = 'C:\Tools\1c-ai\bsl-language-server-1.1.0-rc.5-exec.jar'
-$V8 = 'C:\Program Files (x86)\1cv8\8.5.4.1306\bin\1cv8.exe'
+$V8 = Join-Path $(if ($env:BUH42_V8_BIN) { $env:BUH42_V8_BIN } else { 'C:\Program Files (x86)\1cv8\8.5.4.1306\bin' }) '1cv8.exe'
 $Ps32 = 'C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
-$Ib = 'C:\Users\user\Documents\tardis'
-$IbUser = 'Andrey_D_Beta'
+$Ib = $(if ($env:BUH42_CRM_IB) { $env:BUH42_CRM_IB } else { 'C:\Users\user\Documents\tardis' })
+$IbUser = $(if ($env:BUH42_CRM_USER) { $env:BUH42_CRM_USER } else { 'Andrey_D_Beta' })
 $Conn = @('DESIGNER', '/F', "`"$Ib`"", "/N`"$IbUser`"", '/DisableStartupDialogs')
 New-Item -ItemType Directory -Force $Work, $Reports | Out-Null
 $Utf8 = New-Object Text.UTF8Encoding $false
@@ -220,7 +220,7 @@ else {
         for ($try = 1; $try -le 15 -and $mods.Count -gt 0; $try++) {
             Remove-Item $rep, $yaxLog -ErrorAction SilentlyContinue
             $cfg = @{ filter = @{ modules = @($mods) }; reportFormat = 'jUnit'; reportPath = $rep; closeAfterTests = $true; showReport = $false
-                exitCode = (Join-Path $Work 'yax-exit.txt'); logging = @{ enable = $true; file = $yaxLog } } | ConvertTo-Json -Depth 5
+                exitCode = (Join-Path $Work 'yax-exit.txt'); logging = @{ enable = (-not $env:BUH42_YAX_NOLOG); file = $yaxLog } } | ConvertTo-Json -Depth 5
             [IO.File]::WriteAllText((Join-Path $Work 'yax.json'), $cfg, $Utf8)
             $p = Start-Process -FilePath $V8 -ArgumentList @('ENTERPRISE', '/F', "`"$Ib`"", "/N`"$IbUser`"", '/DisableStartupDialogs', '/DisableStartupMessages',
                 '/Out', "`"$(Join-Path $Work 'yax-out.log')`"", "/C`"RunUnitTests=$(Join-Path $Work 'yax.json')`"") -PassThru -WindowStyle Hidden

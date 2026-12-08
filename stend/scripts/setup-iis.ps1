@@ -18,7 +18,13 @@ Enable-WindowsOptionalFeature -Online -All -NoRestart -FeatureName IIS-WebServer
 '1. IIS включен'
 
 # 2. Сайт только на 127.0.0.1 (HTTP 8042 + HTTPS 8443), пул в 32-битном режиме (платформа 1С 32-битная).
-& $appcmd set site /site.name:"Default Web Site" /bindings:"http/127.0.0.1:${port}:,https/127.0.0.1:${sslPort}:,https/127.0.0.1:443:" | Out-Null
+# Привязки добавляются к имеющимся, а не заменяют их: на компьютере могут быть свои публикации (например, на *:80).
+$have = (& $appcmd list site "Default Web Site" /text:bindings) -join ','
+foreach ($bind in @(@('http', "127.0.0.1:${port}:"), @('https', "127.0.0.1:${sslPort}:"), @('https', '127.0.0.1:443:'))) {
+  if ($have -notlike "*$($bind[0])/$($bind[1])*") {
+    & $appcmd set site /site.name:"Default Web Site" "/+bindings.[protocol='$($bind[0])',bindingInformation='$($bind[1])']" | Out-Null
+  }
+}
 & $appcmd set apppool /apppool.name:DefaultAppPool /enable32BitAppOnWin64:true | Out-Null
 '2. Сайт на 127.0.0.1:8042 (HTTP), 127.0.0.1:8443 и 127.0.0.1:443 (HTTPS), пул 32-битный'
 

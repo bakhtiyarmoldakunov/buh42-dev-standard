@@ -5,7 +5,7 @@ function P($o, $n) { ,[System.__ComObject].InvokeMember($n, [Reflection.BindingF
 function M($o, $n, $a = @()) { ,[System.__ComObject].InvokeMember($n, [Reflection.BindingFlags]::InvokeMethod, $null, $o, $a) }
 function S($o, $n, $v) { [void][System.__ComObject].InvokeMember($n, [Reflection.BindingFlags]::SetProperty, $null, $o, @($v)) }
 $c = New-Object -ComObject 'V85.COMConnector'
-$t = $c.Connect('File="C:\Users\user\Documents\tardis";Usr="' + $CrmUser + '";')
+$t = $c.Connect('File="' + $(if ($env:BUH42_CRM_IB) { $env:BUH42_CRM_IB } else { 'C:\Users\user\Documents\tardis' }) + '";Usr="' + $CrmUser + '";')
 $cat = P $t 'Справочники'
 
 function Get-OrCreate($mgrName, $name, $setter) {

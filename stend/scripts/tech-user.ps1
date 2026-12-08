@@ -40,7 +40,7 @@ foreach ($b in 'bp', 'ut', 'unf', 'zup') {
 
 "== локальная CRM"
 try {
-  $t = $c.Connect('File="C:\Users\user\Documents\tardis";Usr="' + $CrmUser + '";')
+  $t = $c.Connect('File="' + $(if ($env:BUH42_CRM_IB) { $env:BUH42_CRM_IB } else { 'C:\Users\user\Documents\tardis' }) + '";Usr="' + $CrmUser + '";')
   $st = $t.NewObject('Structure'); [void](M $st 'Вставить' @('Логин', $login)); [void](M $st 'Вставить' @('Пароль', $pwd))
   '  шаг: структура'
   $store = $t.NewObject('ValueStorage', $st)

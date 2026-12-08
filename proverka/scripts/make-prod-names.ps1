@@ -3,7 +3,7 @@
 function P($o, $n) { ,[System.__ComObject].InvokeMember($n, [Reflection.BindingFlags]::GetProperty, $null, $o, $null) }
 function M($o, $n, $a = @()) { ,[System.__ComObject].InvokeMember($n, [Reflection.BindingFlags]::InvokeMethod, $null, $o, $a) }
 $c = New-Object -ComObject 'V85.COMConnector'
-$db = $c.Connect('File="C:\Users\user\Documents\tardis";Usr="Andrey_D_Beta";')
+$db = $c.Connect('File="' + $(if ($env:BUH42_CRM_IB) { $env:BUH42_CRM_IB } else { 'C:\Users\user\Documents\tardis' }) + '";Usr="' + $(if ($env:BUH42_CRM_USER) { $env:BUH42_CRM_USER } else { 'Andrey_D_Beta' }) + '";')
 $q = M $db 'NewObject' @('Запрос')
 [void][System.__ComObject].InvokeMember('Текст', [Reflection.BindingFlags]::SetProperty, $null, $q, @('ВЫБРАТЬ РАЗЛИЧНЫЕ Б.ИмяБазы КАК Имя ИЗ Справочник.Базы КАК Б ГДЕ Б.ИмяБазы <> ""'))
 $s = M (M $q 'Выполнить') 'Выбрать'

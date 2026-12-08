@@ -9,7 +9,7 @@ $Url = 'http://127.0.0.1:1550'
 $Work = Join-Path (Split-Path $Ib) ('run-' + (Get-Date -Format 'HHmmss')); New-Item -ItemType Directory -Force $Work | Out-Null
 $mods = @(Get-ChildItem "$W\src\extensions\Buh42_CRM_Tests\CommonModules" -Filter 'Тест_Юнит_*.xml' | ForEach-Object BaseName)
 $cfg = @{ filter = @{ modules = $mods }; reportFormat = 'jUnit'; reportPath = "$Work\r.xml"; closeAfterTests = $true; showReport = $false
-    exitCode = "$Work\e.txt"; logging = @{ enable = $true; file = "$Work\y.txt" } } | ConvertTo-Json -Depth 5
+    exitCode = "$Work\e.txt"; logging = @{ enable = (-not $env:BUH42_YAX_NOLOG); file = "$Work\y.txt" } } | ConvertTo-Json -Depth 5
 [IO.File]::WriteAllText("$Work\y.json", $cfg, (New-Object Text.UTF8Encoding $false))
 $a = @('ENTERPRISE', '/F', "`"$Ib`"", '/N"Andrey_D_Beta"', '/DisableStartupDialogs', '/DisableStartupMessages', '/AllowExecuteScheduledJobs', '-Off',
     '/Out', "`"$Work\out.log`"", "/C`"RunUnitTests=$Work\y.json`"")
