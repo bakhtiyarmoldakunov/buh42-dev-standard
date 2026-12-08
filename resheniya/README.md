@@ -17,4 +17,4 @@
 | [mcp-00097-udovletvorennost-klienta.md](mcp-00097-udovletvorennost-klienta.md) | 00097 «Удовлетворённость клиента» через MCP | 15 (2 ваших, 13 Claude) | 8 (решения Claude 1, 2, 4, 6, 7, 10, 12, 14) |
 | [mcp-00046-ekspress-proverka.md](mcp-00046-ekspress-proverka.md) | 00046 «Экспресс-проверка ведения учёта» через MCP | 26 (3 ваших, 18 Claude, 5 вопросов) | 12 (5 вопросов + решения Claude 2, 3, 5, 13, 14, 23, 24) |
 | [mcp-00059-scheta-i-akty.md](mcp-00059-scheta-i-akty.md) | 00059 «Формирование счетов и актов» через MCP | 15 (2 ваших правила, 6 Claude, 7 вопросов) | 13 (вопросы В-1, В-5, В-6, В-8…В-11 + решения Claude 1–6) |
-| [mcp-00107-fajl-nalogovoj-nagruzki.md](mcp-00107-fajl-nalogovoj-nagruzki.md) | 00107 «Заполнение файла налоговой нагрузки» через MCP | 18 (1 ваше, 17 Claude) | 9 (вопросы В-2…В-5 + решения Claude 4, 7, 8, 10, 17) |
+| [mcp-00107-fajl-nalogovoj-nagruzki.md](mcp-00107-fajl-nalogovoj-nagruzki.md) | 00107 «Заполнение файла налоговой нагрузки» через MCP | 19 (2 ваших, 17 Claude) | 0 (код ждёт п. 8 заявки MCP) |
