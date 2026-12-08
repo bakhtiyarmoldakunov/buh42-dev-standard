@@ -16,3 +16,4 @@
 | [mcp-00111-osobennosti-ucheta.md](mcp-00111-osobennosti-ucheta.md) | 00111 «Особенности учета» через MCP | 14 (1 ваше, 10 Claude, 3 вопроса) | 5 (3 вопроса + 2 решения Claude) |
 | [mcp-00097-udovletvorennost-klienta.md](mcp-00097-udovletvorennost-klienta.md) | 00097 «Удовлетворённость клиента» через MCP | 14 (1 ваше, 13 Claude) | 8 (решения Claude 1, 2, 4, 6, 7, 10, 12, 14) |
 | [mcp-00046-ekspress-proverka.md](mcp-00046-ekspress-proverka.md) | 00046 «Экспресс-проверка ведения учёта» через MCP | 25 (2 ваших, 18 Claude, 5 вопросов) | 12 (5 вопросов + решения Claude 2, 3, 5, 13, 14, 23, 24) |
+| [mcp-00107-fajl-nalogovoj-nagruzki.md](mcp-00107-fajl-nalogovoj-nagruzki.md) | 00107 «Заполнение файла налоговой нагрузки» через MCP | 15 (15 Claude, из них 3 по вопросам) | 9 (вопросы В-1…В-4 + решения Claude 4, 7, 8, 10) |
