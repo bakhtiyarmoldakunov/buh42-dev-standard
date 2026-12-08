@@ -1,7 +1,7 @@
 ﻿param([string]$Ib, [string]$W, [switch]$SnyatBezopasnyRezhim)
 # -Ib - каталог КОПИИ базы стенда (не файл .1CD). Убирает Tormozit и ТардисТесты, грузит основную конфигурацию и расширения рабочей копии.
-# -SnyatBezopasnyRezhim - снять безопасный режим у YAXUNIT и Buh42_CRM_Tests через COM. Только если пользователь
-#   сам, своими словами, разрешил снятие безопасного режима на копиях базы (правило проекта). Без ключа шаг пропускается.
+# -SnyatBezopasnyRezhim - снять безопасный режим у YAXUNIT и Buh42_CRM_Tests через COM. На тестовых базах и копиях
+#   разрешено без вопроса (решение 27 от 08.12.2026); на рабочих и клиентских базах - только по словам пользователя. Без ключа шаг пропускается.
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
 $V8 = 'C:\Program Files (x86)\1cv8\8.5.4.1306\bin\1cv8.exe'
 $Conn = @('DESIGNER', '/F', "`"$Ib`"", '/N"Andrey_D_Beta"', '/DisableStartupDialogs')
@@ -20,7 +20,7 @@ foreach ($e in 'Buh42_CRM_Agent', 'Buh42_CRM_Bank', 'ApiMCP', 'YAXUNIT', 'Buh42_
     Step "upd-$e" @('/UpdateDBCfg', '-Extension', $e)
 }
 if (-not $SnyatBezopasnyRezhim) {
-    'Безопасный режим расширений не снимался (нет ключа -SnyatBezopasnyRezhim). Если YaXUnit не читает параметры - попросить пользователя.'
+    'Безопасный режим расширений не снимался (нет ключа -SnyatBezopasnyRezhim). Если YaXUnit не читает параметры - на тестовой копии запустить с ключом.'
     'done'; return
 }
 # Ключ /ManageCfgExtensions в конфигураторе 8.5 не работает - снимаем через 32-битный COM-коннектор 8.5.
