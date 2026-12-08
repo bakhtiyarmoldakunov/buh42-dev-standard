@@ -223,7 +223,7 @@ else {
             $cfg = @{ filter = @{ modules = @($mods) }; reportFormat = 'jUnit'; reportPath = $rep; closeAfterTests = $true; showReport = $false
                 exitCode = (Join-Path $Work 'yax-exit.txt'); logging = @{ enable = (-not $env:BUH42_YAX_NOLOG); file = $yaxLog } } | ConvertTo-Json -Depth 5
             [IO.File]::WriteAllText((Join-Path $Work 'yax.json'), $cfg, $Utf8)
-            $p = Start-Process -FilePath $V8 -ArgumentList @('ENTERPRISE', '/F', "`"$Ib`"", "/N`"$IbUser`"", '/DisableStartupDialogs', '/DisableStartupMessages',
+            $p = Start-Process -FilePath $V8 -ArgumentList @('ENTERPRISE', '/F', "`"$Ib`"", "/N`"$IbUser`"", '/DisableStartupDialogs', '/DisableStartupMessages', '/AllowExecuteScheduledJobs', '-Off',
                 '/Out', "`"$(Join-Path $Work 'yax-out.log')`"", "/C`"RunUnitTests=$(Join-Path $Work 'yax.json')`"") -PassThru -WindowStyle Hidden
             if (-not $p.WaitForExit(3600000)) { Stop-Process -Id $p.Id -Force; break }
             if (Test-Path $rep) { break }

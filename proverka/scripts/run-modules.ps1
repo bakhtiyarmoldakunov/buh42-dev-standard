@@ -18,7 +18,7 @@ $cfg = @{ filter = @{ modules = @($Modules -split ',') }; reportFormat = 'jUnit'
 [IO.File]::WriteAllText("$Work\y.json", $cfg, (New-Object Text.UTF8Encoding $false))
 & $Ps32 -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Tools 'tormozit.ps1') -Mode off | Out-Null
 try {
-    $p = Start-Process $V8 -ArgumentList @('ENTERPRISE', '/F', "`"$Ib`"", "/N`"$IbUser`"", '/DisableStartupDialogs', '/DisableStartupMessages', "/C`"RunUnitTests=$Work\y.json`"") -PassThru -WindowStyle Hidden
+    $p = Start-Process $V8 -ArgumentList @('ENTERPRISE', '/F', "`"$Ib`"", "/N`"$IbUser`"", '/DisableStartupDialogs', '/DisableStartupMessages', '/AllowExecuteScheduledJobs', '-Off', "/C`"RunUnitTests=$Work\y.json`"") -PassThru -WindowStyle Hidden
     if (-not $p.WaitForExit(1800000)) { Stop-Process -Id $p.Id -Force }
 } finally { & $Ps32 -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Tools 'tormozit.ps1') -Mode on | Out-Null }
 if (-not (Test-Path $rep)) { 'отчета нет'; Get-Content "$Work\y.txt" -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Last 15; return }

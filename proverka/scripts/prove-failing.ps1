@@ -39,7 +39,7 @@ function Run-Tests([string]$tag) {
     [IO.File]::WriteAllText("$Work\yax-$tag.json", $cfg, $Utf8)
     & $Ps32 -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Tools 'tormozit.ps1') -Mode off | Out-Null
     try {
-        $p = Start-Process -FilePath $V8 -ArgumentList @('ENTERPRISE', '/F', "`"$Ib`"", "/N`"$IbUser`"", '/DisableStartupDialogs', '/DisableStartupMessages',
+        $p = Start-Process -FilePath $V8 -ArgumentList @('ENTERPRISE', '/F', "`"$Ib`"", "/N`"$IbUser`"", '/DisableStartupDialogs', '/DisableStartupMessages', '/AllowExecuteScheduledJobs', '-Off',
             "/C`"RunUnitTests=$Work\yax-$tag.json`"") -PassThru -WindowStyle Hidden
         if (-not $p.WaitForExit(1800000)) { Stop-Process -Id $p.Id -Force }
     } finally { & $Ps32 -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Tools 'tormozit.ps1') -Mode on | Out-Null }

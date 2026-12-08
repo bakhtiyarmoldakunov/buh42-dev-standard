@@ -20,7 +20,7 @@ if ($Checks) {
 }
 & $ps32 -NoProfile -ExecutionPolicy Bypass -File "$sp\ext-active.ps1" -Mode off | Out-Null
 Remove-Item "$sp\yax-report.xml", "$sp\yax-exit.txt", "$sp\yax-log.txt" -ErrorAction SilentlyContinue
-$p = Start-Process -FilePath $v8 -ArgumentList @('ENTERPRISE', '/F', '"C:\Users\user\Documents\tardis"', '/N"' + $CrmUser + '"', '/DisableStartupDialogs', '/DisableStartupMessages', '/Out', "`"$sp\yax-out.log`"", "/C`"RunUnitTests=$sp\yax.json`"") -PassThru -WindowStyle Minimized
+$p = Start-Process -FilePath $v8 -ArgumentList @('ENTERPRISE', '/F', '"C:\Users\user\Documents\tardis"', '/N"' + $CrmUser + '"', '/DisableStartupDialogs', '/DisableStartupMessages', '/AllowExecuteScheduledJobs', '-Off', '/Out', "`"$sp\yax-out.log`"", "/C`"RunUnitTests=$sp\yax.json`"") -PassThru -WindowStyle Minimized
 if (-not $p.WaitForExit(600000)) { 'TIMEOUT'; Stop-Process -Id $p.Id -Force }
 & $ps32 -NoProfile -ExecutionPolicy Bypass -File "$sp\ext-active.ps1" -Mode on | Out-Null
 if (Test-Path "$sp\yax-report.xml") { [xml]$x = Get-Content "$sp\yax-report.xml" -Raw -Encoding UTF8; $x.SelectNodes("//*[local-name()='testsuite']") | ForEach-Object { "$($_.name): tests=$($_.tests) failures=$($_.failures) errors=$($_.errors) skipped=$($_.skipped)" }; $x.SelectNodes("//*[local-name()='failure' or local-name()='error']") | ForEach-Object { $_.ParentNode.name + ' :: ' + (($_.message) -replace '\s+', ' ').Substring(0, [Math]::Min(300, $_.message.Length)) } } else { 'no report'; Get-Content "$sp\yax-out.log" -Encoding UTF8 -ErrorAction SilentlyContinue; Get-Content "$sp\yax-log.txt" -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Last 20 }
