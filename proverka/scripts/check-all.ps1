@@ -1,7 +1,7 @@
 ﻿param([string]$Only = '', [string]$Marks = '', [switch]$ReuseReport)
 # Прогон check-before-commit.ps1 по рабочим копиям веток MCP. Основная конфигурация локальной CRM приводится к ветке
 # скриптом загрузки (MainLoad); ветки расширения - без загрузки основной конфигурации.
-# Marks - JSON {"<копия>": {"Review": "...", "FailingTest": "..."}} с отметками ревью и падающего теста.
+# Marks - JSON {"<копия>": {"Review": "...", "FailingTest": "...", "RealStand": "..."}} с отметками ревью и падающего теста.
 $Tools = $PSScriptRoot
 $Sp = 'C:\Users\user\AppData\Local\Temp\claude\1c2394b16b587ece\1d08e846-7109-414f-95c2-6755c5f16c20\scratchpad'
 $Ext = 'origin/feature/mcp-ut-configs'
@@ -33,7 +33,7 @@ foreach ($i in $List) {
     $a = @{ Worktree = "C:\projects\$($i.W)"; Base = $i.B }
     if ($i.L) { $a.MainLoadScript = $i.L }
     if ($ReuseReport) { $a.ReuseReport = $true }
-    if ($m -and $m.($i.W)) { if ($m.($i.W).Review) { $a.Review = $m.($i.W).Review }; if ($m.($i.W).FailingTest) { $a.FailingTest = $m.($i.W).FailingTest } }
+    if ($m -and $m.($i.W)) { if ($m.($i.W).Review) { $a.Review = $m.($i.W).Review }; if ($m.($i.W).FailingTest) { $a.FailingTest = $m.($i.W).FailingTest }; if ($m.($i.W).RealStand) { $a.RealStand = $m.($i.W).RealStand } }
     "### $($i.W)"
     & (Join-Path $Tools 'check-before-commit.ps1') @a
 }
