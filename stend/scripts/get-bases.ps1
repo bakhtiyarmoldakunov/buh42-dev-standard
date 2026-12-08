@@ -20,14 +20,26 @@ foreach ($b in $Manifest.bases) {
     if (-not ((Test-Path $cached) -and (Get-FileHash $cached -Algorithm SHA256).Hash -eq $b.sha256)) {
         "$($b.id): скачиваю $($b.package) $($b.version)"
         $part = "$cached.part"
-        $api = "projects/$Project/packages/generic/$($b.package)/$($b.version)/$($b.file)"
-        foreach ($try in 1..4) {   # базы по 1,5-3 ГБ: обрыв связи посреди загрузки бывает, повторяем
-            $p = Start-Process $Glab -ArgumentList @('api', $api) -NoNewWindow -Wait -PassThru -RedirectStandardOutput $part -RedirectStandardError "$part.err"
-            if ($p.ExitCode -eq 0) { break }
-            "$($b.id): попытка $try не удалась (glab вернул $($p.ExitCode))"; Start-Sleep -Seconds (15 * $try)
+        # Файл больше лимита пакета (5 ГБ) лежит в реестре кусками: parts - имена кусков по порядку, sha256 - от целого файла.
+        $pieces = @(if ($b.parts) { $b.parts } else { $b.file })
+        $got = @()
+        foreach ($piece in $pieces) {
+            $dst = if ($pieces.Count -gt 1) { "$cached.$piece.piece" } else { $part }
+            $api = "projects/$Project/packages/generic/$($b.package)/$($b.version)/$piece"
+            foreach ($try in 1..4) {   # базы по 1,5-4 ГБ: обрыв связи посреди загрузки бывает, повторяем
+                $p = Start-Process $Glab -ArgumentList @('api', $api) -NoNewWindow -Wait -PassThru -RedirectStandardOutput $dst -RedirectStandardError "$part.err"
+                if ($p.ExitCode -eq 0) { break }
+                "$($b.id): $piece, попытка $try не удалась (glab вернул $($p.ExitCode))"; Start-Sleep -Seconds (15 * $try)
+            }
+            if ($p.ExitCode -ne 0) { Get-Content "$part.err"; Remove-Item (@($got) + $dst + "$part.err") -ErrorAction SilentlyContinue; throw "$($b.id): glab вернул $($p.ExitCode)" }
+            $got += $dst
         }
-        if ($p.ExitCode -ne 0) { Get-Content "$part.err"; Remove-Item $part, "$part.err" -ErrorAction SilentlyContinue; throw "$($b.id): glab вернул $($p.ExitCode)" }
         Remove-Item "$part.err" -ErrorAction SilentlyContinue
+        if ($pieces.Count -gt 1) {
+            $out = [IO.File]::Create($part)
+            try { foreach ($g in $got) { $in = [IO.File]::OpenRead($g); try { $in.CopyTo($out, 4MB) } finally { $in.Dispose() } } } finally { $out.Dispose() }
+            Remove-Item $got
+        }
         if ((Get-FileHash $part -Algorithm SHA256).Hash -ne $b.sha256) { Remove-Item $part; throw "$($b.id): SHA256 не совпал, файл удалён" }
         Move-Item $part $cached -Force
     }
