@@ -49,6 +49,12 @@ function Run-Tests([string]$tag) {
     foreach ($tc in $x.SelectNodes("//*[local-name()='testcase']")) {
         $bad = $tc.SelectNodes("*[local-name()='failure' or local-name()='error']").Count -gt 0
         $res[[string]$tc.name] = -not $bad
+        if ($bad -and $tag -eq 'старый-код') {   # текст падения нужен для сверки с ожиданием tester-1c (шаг 4 порядка)
+            $f = $tc.SelectSingleNode("*[local-name()='failure' or local-name()='error']")
+            $m = (([string]$f.GetAttribute('message') + ' ' + [string]$f.InnerText) -replace '\s+', ' ').Trim()
+            if ($m.Length -gt 400) { $m = $m.Substring(0, 400) }
+            Write-Host "    падение на старом коде: $($tc.name): $m"
+        }
     }
     Write-Host "  $tag`: тестов $($res.Count), упало $(@($res.Values | Where-Object { -not $_ }).Count)"
     return $res
