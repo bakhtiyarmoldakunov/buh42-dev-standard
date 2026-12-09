@@ -16,6 +16,6 @@
 | [mcp-00111-osobennosti-ucheta.md](mcp-00111-osobennosti-ucheta.md) | 00111 «Особенности учета» через MCP | 14 (1 ваше, 10 Claude, 3 вопроса) | 5 (3 вопроса + 2 решения Claude) |
 | [mcp-00097-udovletvorennost-klienta.md](mcp-00097-udovletvorennost-klienta.md) | 00097 «Удовлетворённость клиента» через MCP | 16 (3 ваших, 13 Claude) | 0 |
 | [mcp-00046-ekspress-proverka.md](mcp-00046-ekspress-proverka.md) | 00046 «Экспресс-проверка ведения учёта» через MCP | 26 (3 ваших, 18 Claude, 5 вопросов) | 12 (5 вопросов + решения Claude 2, 3, 5, 13, 14, 23, 24) |
-| [mcp-00059-scheta-i-akty.md](mcp-00059-scheta-i-akty.md) | 00059 «Формирование счетов и актов» через MCP | 26 (14 ваших, 6 Claude, 7 вопросов — все решены) | 1 (решение Claude 2) |
+| [mcp-00059-scheta-i-akty.md](mcp-00059-scheta-i-akty.md) | 00059 «Формирование счетов и актов» через MCP | 27 (15 ваших, 6 Claude, 7 вопросов — все решены) | 0 (постановка подтверждена 09.12) |
 | [mcp-00107-fajl-nalogovoj-nagruzki.md](mcp-00107-fajl-nalogovoj-nagruzki.md) | 00107 «Заполнение файла налоговой нагрузки» через MCP | 19 (2 ваших, 17 Claude) | 0 (код ждёт п. 8 заявки MCP) |
 | [00106-analiz-zadolzhennosti.md](00106-analiz-zadolzhennosti.md) | 00106 «Анализ задолженности по покупателям» через MCP | 24 | см. файл |
