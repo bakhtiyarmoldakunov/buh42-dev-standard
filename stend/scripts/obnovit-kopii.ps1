@@ -77,15 +77,41 @@ try {
         }
     }
 
+    # Навыки, поставленные плагином или из аккаунта Claude, скрипт не перезаписывает: их обновляет пользователь
+    # (карточка навыка). Здесь только сверка текста без заголовка с репозиторием, чтобы сессия знала о старой редакции.
+    $stale = @()
+    function Body([string]$path) {
+        $t = ([IO.File]::ReadAllText($path)).Replace("`r`n", "`n")
+        $m = [regex]::Match($t, '(?s)^\uFEFF?---\n.*?\n---\n(.*)$')
+        if ($m.Success) { $t = $m.Groups[1].Value }
+        return $t.Trim()
+    }
+    $repoSkills = Join-Path $Repo '.claude\skills'
+    $ours = (Resolve-Path -LiteralPath (Join-Path $claude 'skills') -ErrorAction SilentlyContinue).Path
+    $roots = @((Join-Path $claude 'plugins'), (Join-Path $claude 'skills')) | Where-Object { Test-Path -LiteralPath $_ }
+    foreach ($skillDir in Get-ChildItem -LiteralPath $repoSkills -Directory) {
+        $want = Body (Join-Path $skillDir.FullName 'SKILL.md')
+        foreach ($r in $roots) {
+            foreach ($other in Get-ChildItem -LiteralPath $r -Recurse -Filter 'SKILL.md' -File -ErrorAction SilentlyContinue |
+                     Where-Object { $_.Directory.Name -eq $skillDir.Name }) {
+                if ($ours -and ($other.Directory.Parent.FullName -eq $ours)) { continue }   # наша копия, уже сверена
+                if ((Body $other.FullName) -ne $want) { $stale += $other.FullName; Say "СТАРАЯ РЕДАКЦИЯ (плагин или аккаунт): $($other.FullName)" }
+            }
+        }
+    }
+    $staleNote = if ($stale.Count -gt 0) {
+        ('; навык из плагина или аккаунта Claude в старой редакции ({0}): пользоваться навыками из %USERPROFILE%\.claude\skills, пользователю сказать, что навык в аккаунте нужно обновить' -f ($stale -join ', '))
+    } else { '' }
+
     $what = if ($WithScripts) { 'навыки, агенты и скрипты проверки' } else { 'навыки и агенты' }
     $pullNote = if ($pullOk) { '' } else { '; git pull не прошёл, скопировано то, что уже было в репозитории' }
     if ($bad.Count -gt 0) {
         Finish ("коммит {0}, {1}: файлов {2}, РАСХОЖДЕНИЙ {3} ({4}){5}. Работать на старой копии нельзя, сообщи пользователю." -f $head, $what, $count, $bad.Count, ($bad -join ', '), $pullNote) 1
     }
     if (-not $pullOk) {
-        Finish ("коммит {0}, {1}: файлов {2}, совпадают с репозиторием{3}. Сообщи пользователю." -f $head, $what, $count, $pullNote) 1
+        Finish ("коммит {0}, {1}: файлов {2}, совпадают с репозиторием{3}{4}. Сообщи пользователю." -f $head, $what, $count, $pullNote, $staleNote) 1
     }
-    Finish ("коммит {0}, {1}: файлов {2}, все совпадают с репозиторием (SHA256)" -f $head, $what, $count) 0
+    Finish ("коммит {0}, {1}: файлов {2}, все совпадают с репозиторием (SHA256){3}" -f $head, $what, $count, $staleNote) 0
 } catch {
     Finish ("НЕ ОБНОВЛЕНЫ: {0}. Сообщи пользователю." -f $_.Exception.Message) 2
 }
