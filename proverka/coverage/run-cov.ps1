@@ -1,5 +1,7 @@
 ﻿param([string]$Ib, [string]$W, [string]$Out, [switch]$NoCoverage)
 # Прогон юнит-тестов YAxUnit (Тест_Юнит_*) в копии базы стенда; с покрытием - через dbgs + Coverage41C.
+# Код 0 - тесты выполнялись, 2 - отчета YAxUnit нет или в нем ноль тестов (покрытие по такому прогону считать нельзя).
+# Рядом с файлом покрытия пишется отметка <Out>.tests.txt (tests=N failed=M): ее требует coverage-check.ps1.
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
 $Bin = 'C:\Program Files (x86)\1cv8\8.5.4.1306\bin'
 $Cov = 'C:\Tools\1c-ai\coverage41c\Coverage41C-2.8.0\bin\Coverage41C.bat'
@@ -7,6 +9,7 @@ $env:JAVA_HOME = 'C:\Program Files\1C\1CE\components\axiom-jdk-full-25.0.4+5-x86
 $env:EDT_LOCATION = 'C:\Program Files\1C\1CE\components\1c-edt-2026.2.2+21-x86_64\plugins'
 $Url = 'http://127.0.0.1:1550'
 $Work = Join-Path (Split-Path $Ib) ('run-' + (Get-Date -Format 'HHmmss')); New-Item -ItemType Directory -Force $Work | Out-Null
+if ($Out) { Remove-Item -LiteralPath $Out, "$Out.tests.txt" -Force -ErrorAction SilentlyContinue }   # старый замер не должен сойти за новый
 $mods = @(Get-ChildItem "$W\src\extensions\Buh42_CRM_Tests\CommonModules" -Filter 'Тест_Юнит_*.xml' | ForEach-Object BaseName)
 $cfg = @{ filter = @{ modules = $mods }; reportFormat = 'jUnit'; reportPath = "$Work\r.xml"; closeAfterTests = $true; showReport = $false
     exitCode = "$Work\e.txt"; logging = @{ enable = (-not $env:BUH42_YAX_NOLOG); file = "$Work\y.txt" } } | ConvertTo-Json -Depth 5
@@ -40,10 +43,15 @@ try {
     if ($cp -and -not $cp.HasExited) { Get-CimInstance Win32_Process -Filter "ParentProcessId=$($cp.Id)" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Stop-Process -Id $cp.Id -Force -ErrorAction SilentlyContinue }
     if ($dbgs -and -not $dbgs.HasExited) { Stop-Process -Id $dbgs.Id -Force }
 }
+$tests = 0; $failed = 0
 if (Test-Path "$Work\r.xml") {
     [xml]$x = Get-Content "$Work\r.xml" -Raw -Encoding UTF8
     $tc = $x.SelectNodes("//*[local-name()='testcase']"); $bad = $x.SelectNodes("//*[local-name()='failure' or local-name()='error']")
-    "тестов: $($tc.Count), упало: $($bad.Count)"
+    $tests = $tc.Count; $failed = $bad.Count
+    "тестов: $tests, упало: $failed"
     $bad | Select-Object -First 15 | ForEach-Object { '  FAIL ' + $_.ParentNode.name }
 } else { 'отчета нет'; Get-Content "$Work\y.txt", "$Work\out.log" -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Last 15 }
+if ($Out) { [IO.File]::WriteAllText("$Out.tests.txt", "tests=$tests failed=$failed", (New-Object Text.UTF8Encoding $false)) }
 "work=$Work"
+if ($tests -eq 0) { 'ОШИБКА: тесты не выполнялись (отчета YAxUnit нет или в нем ноль тестов); покрытие по этому прогону считать нельзя'; exit 2 }
+exit 0

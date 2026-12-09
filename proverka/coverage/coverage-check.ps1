@@ -6,10 +6,16 @@
 )
 # Покрытие измененных строк .bsl: каждая добавленная/измененная исполняемая строка должна быть выполнена тестами.
 # Исполняемость решает Coverage41C (lineToCover); строки модуля, которого нет в замере, считаются непокрытыми.
-# Код 0 - все покрыто, 1 - есть непокрытые (список «файл:строка»), 2 - ошибка входных данных.
+# Код 0 - все покрыто, 1 - есть непокрытые (список «файл:строка»), 2 - ошибка входных данных, в том числе «тесты не шли»:
+# рядом с файлом покрытия должна лежать отметка run-cov.ps1 <Coverage>.tests.txt с числом тестов больше нуля.
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
 $OutputEncoding = [Console]::OutputEncoding
 if (-not (Test-Path -LiteralPath $Coverage)) { "нет файла покрытия: $Coverage"; exit 2 }
+$mark = "$Coverage.tests.txt"
+if (-not (Test-Path -LiteralPath $mark)) { "нет отметки прогона тестов $mark - покрытие снято не через run-cov.ps1 или прогон не дошел до конца"; exit 2 }
+$markText = [IO.File]::ReadAllText($mark)
+if ($markText -notmatch 'tests=(\d+)') { "отметка прогона тестов не читается: $markText"; exit 2 }
+if ([int]$Matches[1] -eq 0) { "тесты не выполнялись ($markText) - процент покрытия по такому замеру считать нельзя"; exit 2 }
 $mb = git -C $Worktree merge-base $Base HEAD
 if ($LASTEXITCODE -or -not $mb) { "git merge-base $Base HEAD не удался"; exit 2 }
 
@@ -59,7 +65,7 @@ foreach ($f in $changed.Keys) {
 }
 $pct = if ($total) { [Math]::Round(100.0 * ($total - $miss.Count) / $total, 1) } else { 100 }
 $head = git -C $Worktree rev-parse --short HEAD
-$summary = "изменено исполняемых строк: $total, покрыто: $($total - $miss.Count), непокрыто: $($miss.Count), покрытие: $pct%"
+$summary = "изменено исполняемых строк: $total, покрыто: $($total - $miss.Count), непокрыто: $($miss.Count), покрытие: $pct%; прогон тестов: $markText"
 
 $reports = Join-Path (Split-Path $PSScriptRoot -Parent) 'reports'; New-Item -ItemType Directory -Force $reports | Out-Null
 $rep = Join-Path $reports ("coverage-" + (Get-Date -Format 'yyyy-MM-dd-HHmmss') + '.md')
