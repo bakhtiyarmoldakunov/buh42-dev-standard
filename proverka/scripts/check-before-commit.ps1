@@ -24,6 +24,7 @@ $Reports = Join-Path $Root 'reports'
 $Work = Join-Path $env:TEMP ('check-before-commit-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $Java = $(if ($env:BUH42_JAVA) { $env:BUH42_JAVA } else { 'C:\Tools\jdk\jdk-21.0.12.1+1\bin\java.exe' })
 $BslJar = 'C:\Tools\1c-ai\bsl-language-server-1.1.0-rc.5-exec.jar'
+$BslRules = Join-Path $Tools 'bsl-language-server.json'   # правила анализатора: предел параметров метода 4 (решение №62)
 $V8 = Join-Path $(if ($env:BUH42_V8_BIN) { $env:BUH42_V8_BIN } else { 'C:\Program Files (x86)\1cv8\8.5.4.1306\bin' }) '1cv8.exe'
 $Ps32 = 'C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
 $Ib = $(if ($env:BUH42_CRM_IB) { $env:BUH42_CRM_IB } else { 'C:\Users\user\Documents\tardis' })
@@ -101,12 +102,14 @@ else {
         }
     }
     $diag = @{}
-    $bslOk = $true
+    # Без файла правил предел параметров был бы 7 (по умолчанию): шаг не пройден.
+    $noRules = -not (Test-Path -LiteralPath $BslRules)
+    $bslOk = -not $noRules
     foreach ($kind in 'new', 'old') {
         $src = Join-Path $Work "bsl-$kind"; $out = Join-Path $Work "bsl-rep-$kind"
         New-Item -ItemType Directory -Force $out | Out-Null
         $p = Start-Process -FilePath $Java -ArgumentList @('-Xmx4g', '-Dserver.port=0', '-jar', "`"$BslJar`"", 'analyze', '-q', '-s', "`"$src`"",
-            '-w', "`"$src`"", '-r', 'json', '-o', "`"$out`"") -PassThru -WindowStyle Hidden
+            '-w', "`"$src`"", '-c', "`"$BslRules`"", '-r', 'json', '-o', "`"$out`"") -PassThru -WindowStyle Hidden
         if (-not $p.WaitForExit(1800000)) { Stop-Process -Id $p.Id -Force; $bslOk = $false; continue }
         $json = Get-ChildItem $out -Filter *.json | Select-Object -First 1
         $diag[$kind] = @{}
@@ -117,8 +120,10 @@ else {
                 $lp = ([uri]$fi.path).LocalPath -replace '\\', '/'
                 $rel = $lp.Substring($lp.IndexOf('/src/') + 1)
                 foreach ($d in $fi.diagnostics) {
-                    # Числа в тексте (сложность 61 -> 62) не делают старое замечание новым.
-                    $key = "$rel|$($d.code)|$($d.message -replace '\d+', '#')"
+                    # Числа в тексте (сложность 61 -> 62) не делают старое замечание новым. Исключение - число параметров:
+                    # метод, у которого параметров стало больше (5 -> 7), - новое замечание.
+                    $msg = if ($d.code -eq 'NumberOfParams') { $d.message } else { $d.message -replace '\d+', '#' }
+                    $key = "$rel|$($d.code)|$msg"
                     if (-not $diag[$kind].ContainsKey($key)) { $diag[$kind][$key] = New-Object Collections.ArrayList }
                     [void]$diag[$kind][$key].Add([pscustomobject]@{ Line = $d.range.start.line + 1; Severity = $d.severity; Code = $d.code })
                 }
@@ -141,14 +146,14 @@ else {
     $substantial = @('CognitiveComplexity', 'CyclomaticComplexity', 'CreateQueryInCycle', 'UnusedLocalVariable', 'UnusedParameters',
         'MethodSize', 'MissingCodeTryCatchEx', 'SetPrivilegedMode', 'TryNumber', 'ExecuteExternalCode', 'UsingHardcodeSecretInformation',
         'UsingHardcodeNetworkAddress', 'CodeOutOfRegion', 'NonExportMethodsInApiRegion', 'UsageWriteLogEvent', 'UnreachableCode',
-        'FunctionShouldHaveReturn', 'AllFunctionPathMustHaveReturn', 'EmptyCodeBlock', 'IfElseDuplicatedCodeBlock', 'DisableSafeMode')
+        'FunctionShouldHaveReturn', 'AllFunctionPathMustHaveReturn', 'EmptyCodeBlock', 'IfElseDuplicatedCodeBlock', 'DisableSafeMode', 'NumberOfParams')
     $blocking = @($new | Where-Object { ($_.Code -in $substantial -or ($_.Severity -eq 'Error')) -and
         -not ($_.Code -eq 'UsingHardcodeSecretInformation' -and $_.File -like 'src/extensions/Buh42_CRM_Tests/*') -and
         -not ($_.Code -eq 'UnusedLocalVariable' -and $_.File -like '*/Form/Module.bsl') })
     $lines = $new | Group-Object Code | Sort-Object Count -Descending | ForEach-Object { "$($_.Name): $($_.Count)" }
     $detail = $blocking | Select-Object -First 40 | ForEach-Object { "  - $($_.File):$($_.Line) $($_.Code) ($($_.Severity))" }
     Step 'б. BSL LS' ($bslOk -and $blocking.Count -eq 0) (("файлов: $($bsl.Count); новых замечаний: $($new.Count), блокирующих: $($blocking.Count)" +
-        $(if (-not $bslOk) { '; анализатор не завершился' } else { '' }) + "`n" + ($lines -join '; ') + "`n" + ($detail -join "`n")).Trim())
+        $(if ($noRules) { '; нет файла правил bsl-language-server.json рядом со скриптом' } elseif (-not $bslOk) { '; анализатор не завершился' } else { '' }) + "`n" + ($lines -join '; ') + "`n" + ($detail -join "`n")).Trim())
 }
 
 # --- загрузка в локальную CRM: расширения рабочей копии; основная конфигурация - скриптом, если ее файлы менялись
@@ -355,7 +360,7 @@ $ready = -not ($Steps.Values | Where-Object { -not $_.Ok })
 $date = Get-Date -Format 'yyyy-MM-dd_HHmm'
 $file = Join-Path $Reports "$safeBranch-$date.md"
 $md = @("# Проверка до коммита: $branch", '', "- Рабочая копия: $Worktree", "- База: $Base", "- Дата: $(Get-Date -Format 'yyyy-MM-dd HH:mm')",
-    "- Хеш состояния: $StateHash", "- BSL LS: $(Split-Path $BslJar -Leaf), правила по умолчанию (файла .bsl-language-server.json в репозитории нет)",
+    "- Хеш состояния: $StateHash", "- BSL LS: $(Split-Path $BslJar -Leaf), правила - $(Split-Path $BslRules -Leaf) рядом со скриптом (предел параметров метода 4), остальное по умолчанию",
     "- Итог: **$(if ($ready) { 'готово к коммиту' } else { 'не готово' })**", '', '| Шаг | Результат |', '|---|---|')
 foreach ($k in $Steps.Keys) { $md += "| $k | $(if ($Steps[$k].Ok) { 'пройден' } else { 'НЕ пройден' }) |" }
 $md += ''

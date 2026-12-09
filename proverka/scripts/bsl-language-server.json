@@ -1,0 +1,9 @@
+{
+  "diagnostics": {
+    "parameters": {
+      "NumberOfParams": {
+        "maxParamsCount": 4
+      }
+    }
+  }
+}
