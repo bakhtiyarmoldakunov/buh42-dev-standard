@@ -11,7 +11,7 @@
 
 | Файл | Фича | Решений | Ждёт вас |
 |---|---|---|---|
-| [process.md](process.md) | Процесс разработки | 63 | 0 |
+| [process.md](process.md) | Процесс разработки | 66 | 2 |
 | [mcp-perenos.md](mcp-perenos.md) | Перенос сервисных операций Бух42.CRM на MCP | 70 (54 ваших, 16 Claude) | 22 (15 вопросов + 7 решений Claude на подтверждение) |
 | [mcp-00111-osobennosti-ucheta.md](mcp-00111-osobennosti-ucheta.md) | 00111 «Особенности учета» через MCP | 14 (1 ваше, 10 Claude, 3 вопроса) | 5 (3 вопроса + 2 решения Claude) |
 | [mcp-00097-udovletvorennost-klienta.md](mcp-00097-udovletvorennost-klienta.md) | 00097 «Удовлетворённость клиента» через MCP | 16 (3 ваших, 13 Claude) | 0 |
