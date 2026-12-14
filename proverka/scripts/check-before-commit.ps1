@@ -9,7 +9,10 @@
     [ValidateSet('all', 'unit')][string]$TestScope = 'unit', # all - все модули Тест_*; unit - только юнит-модули (Тест_Юнит_*)
     [switch]$KeepWork,                                    # не удалять рабочий каталог (логи 1С, отчеты анализатора)
     [switch]$ReuseReport,                                 # шаги а-д - из последнего отчета ветки с тем же хешем; заново - только отметки е
-    [string]$Name = ''                                    # имя для отчета вместо ветки (например, шаг цепочки local/chain)
+    [string]$Name = '',                                   # имя для отчета вместо ветки (например, шаг цепочки local/chain)
+    [string]$MutationTable = '',                          # таблица порчи строк (файл): строки «| файл:строка | что заменено | какой тест упал |» и метка @<8 знаков хеша состояния>
+    [string]$CoverageXml = '',                            # genericCoverage XML от run-cov.ps1, снятый на этом состоянии; проверяется coverage-check.ps1
+    [string]$CoverageExceptions = ''                      # исключения покрытия (шаг 4 порядка): «файл:строка - причина; ...», каждая непокрытая строка должна быть названа
 )
 # Локальная проверка рабочей копии до коммита: файлы, BSL LS, CheckModules/CheckConfig, YaXUnit, запрещенное в диффе,
 # отметки о падающем тесте и ревью. Итог «готово к коммиту» - только если пройдены все шаги. Отчет - в reports.
@@ -349,11 +352,50 @@ Step 'ж. Интеграционные тесты' $false ("не запуска�
 
 # --- (е) тест, падающий на старом коде, и независимое ревью - отметки человека/агента
 Step 'е1. Тест падает на старом коде' ([bool]$FailingTest) $(if ($FailingTest) { $FailingTest } else { 'не отмечено (-FailingTest): напоминание - тест должен падать без правки' })
-# Ревью засчитывается только с итогом «чисто» последнего круга: «исправлено» не засчитывается (два чистых круга подряд).
+# Ревью засчитывается только с итогом «чисто» последнего круга итогового ревью: «исправлено» не засчитывается (№60).
 $revOk = $Review -match '^\d+\s*:\s*(чисто|clean)'
 Step 'е2. Независимое ревью' $revOk $(if ($Review) { "раунд и итог: $Review" + $(if (-not $revOk) { ' (итог не «чисто»: нужен чистый круг после исправлений)' } else { '' }) } else { 'не отмечено (-Review "<раунд>:чисто") - не готово' })
 # Реальный стенд (решение №34): прогон через настоящий MCP на тестовых базах и сверка с прямым чтением базы.
 Step 'е3. Реальный стенд' ([bool]$RealStand.Trim()) $(if ($RealStand.Trim()) { $RealStand } else { 'не отмечено (-RealStand "<стенд>; <базы и версии>; <что вызвано>; <сверка с базой>") - не готово' })
+
+# Порча строк (№9 реестра, шаг 4 порядка): таблица есть, снята на этом состоянии (метка @<8 знаков хеша>), в ней есть
+# строки порчи и нет выживших. Число и выбор строк скрипт не проверяет - это ревью после стенда.
+$mtText = 'не отмечено (-MutationTable <файл таблицы порчи>) - не готово'; $mtOk = $false
+if ($MutationTable) {
+    if (-not (Test-Path -LiteralPath $MutationTable)) { $mtText = "нет файла $MutationTable" }
+    else {
+        $mt = @(Get-Content -LiteralPath $MutationTable -Encoding UTF8)
+        # Строка порчи: первая ячейка «путь.bsl:N». Выжившая: нет имени теста в последней ячейке («нет», «-», пусто) или слова «выжил», «не упал», «прошёл».
+        $rows = @($mt | Where-Object { $_ -match '^\s*\|\s*[^|\s]+\.bsl:\d+\s*\|' })
+        $alive = @($rows | Where-Object { $c = @(($_.Trim().Trim('|')) -split '\|'); $last = $c[$c.Count - 1].Trim()
+            $c.Count -lt 3 -or $last -match '^(|нет|-|—|–)$' -or $_ -match 'выжил|не упал|прош[её]л|survived' })
+        $hashOk = ($mt -join "`n") -match ('@' + $StateHash.Substring(0, 8))
+        $mtOk = $hashOk -and $rows.Count -gt 0 -and $alive.Count -eq 0
+        $mtText = "файл: $MutationTable; строк порчи: $($rows.Count); выжило: $($alive.Count); метка состояния @$($StateHash.Substring(0, 8)): $(if ($hashOk) { 'есть' } else { 'НЕТ (таблица снята на другом состоянии или без метки)' })" +
+            $(if ($alive.Count) { "`n" + (($alive | Select-Object -First 20) -join "`n") } else { '' })
+    }
+}
+Step 'е4. Порча строк' $mtOk $mtText
+# Покрытие (№19): coverage-check.ps1 отдельным процессом (он завершается через exit); непокрытая строка допустима,
+# только если названа в -CoverageExceptions.
+$cvText = 'не отмечено (-CoverageXml <genericCoverage XML>) - не готово'; $cvOk = $false
+if ($CoverageXml) {
+    $cvScript = Join-Path $Tools 'coverage\coverage-check.ps1'
+    if (-not (Test-Path -LiteralPath $cvScript)) { $cvText = "нет скрипта $cvScript" }
+    else {
+        $cvOut = @(& (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $cvScript -Base $Base -Worktree $Worktree -Coverage $CoverageXml 2>&1 | ForEach-Object { "$_" })
+        $cvCode = $LASTEXITCODE
+        $i = [Array]::IndexOf($cvOut, 'НЕПОКРЫТО:')
+        $miss = if ($i -ge 0 -and $i -lt $cvOut.Count - 1) { @($cvOut[($i + 1)..($cvOut.Count - 1)] | Where-Object { $_ }) } else { @() }
+        $exc = @($CoverageExceptions -split ';' | ForEach-Object { ($_.Trim() -split '\s')[0] } | Where-Object { $_ })
+        $notExcused = @($miss | Where-Object { $exc -notcontains $_ })
+        $cvOk = $cvCode -eq 0 -or ($cvCode -eq 1 -and $miss.Count -gt 0 -and $notExcused.Count -eq 0)
+        $cvText = "код coverage-check: $cvCode; непокрыто: $($miss.Count), без исключения: $($notExcused.Count)`n" + (($cvOut | Select-Object -First 3) -join "`n") +
+            $(if ($notExcused.Count) { "`nбез исключения:`n" + (($notExcused | Select-Object -First 30 | ForEach-Object { "  - $_" }) -join "`n") } else { '' }) +
+            $(if ($miss.Count -and $CoverageExceptions) { "`nисключения: $CoverageExceptions" } else { '' })
+    }
+}
+Step 'е5. Покрытие' $cvOk $cvText
 
 # --- отчет
 $ready = -not ($Steps.Values | Where-Object { -not $_.Ok })
