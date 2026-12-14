@@ -19,7 +19,7 @@
 
 Базовая линия CheckConfig (`checkconfig-baseline.txt`, 200 КБ) и `prod-names.sha256` в репозиторий не кладутся — собираются на месте.
 
-Задания агентов ролей — `agents-zadaniya/README.md`, сами агенты — `.claude/agents/`.
+Задания агентов ролей — `proverka/agents-zadaniya/README.md`, сами агенты — `.claude/agents/`.
 
 ## Требования из найденных дыр
 
