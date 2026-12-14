@@ -13,6 +13,7 @@
 |---|---|---|---|
 | [process.md](process.md) | Процесс разработки | 82 | 0 |
 | [mcp-perenos.md](mcp-perenos.md) | Перенос сервисных операций Бух42.CRM на MCP | 70 (54 ваших, 16 Claude) | 22 (15 вопросов + 7 решений Claude на подтверждение) |
+| [mcp-00113-kontrol-trebovaniy.md](mcp-00113-kontrol-trebovaniy.md) | 00113 «Контроль получения требований» и общие шаги Т-1/Т-2 через MCP | 10 (1 ваше, 9 Claude) | 3 (№7, №8, №9 — на подтверждение) |
 | [mcp-00111-osobennosti-ucheta.md](mcp-00111-osobennosti-ucheta.md) | 00111 «Особенности учета» через MCP | 14 (1 ваше, 10 Claude, 3 вопроса) | 5 (3 вопроса + 2 решения Claude) |
 | [mcp-00097-udovletvorennost-klienta.md](mcp-00097-udovletvorennost-klienta.md) | 00097 «Удовлетворённость клиента» через MCP | 16 (3 ваших, 13 Claude) | 0 |
 | [mcp-00046-ekspress-proverka.md](mcp-00046-ekspress-proverka.md) | 00046 «Экспресс-проверка ведения учёта» через MCP | 26 (3 ваших, 18 Claude, 5 вопросов) | 12 (5 вопросов + решения Claude 2, 3, 5, 13, 14, 23, 24) |
