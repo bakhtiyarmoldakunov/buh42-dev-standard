@@ -96,12 +96,62 @@ Check 'недоделанный стенд удалён с -AnyTask' (-not (Test
 Fails 'task-stand-crm отказывает общей CRM' { & $crm -Ib 'C:\Бух42\mcp-local\crm' -Root $root -Slot 1 -Map 'ut=8511' } 'не CRM стенда'
 Fails 'task-stand-crm отказывает CRM чужого стенда' { & $crm -Ib "$root\s2\crm" -Root $root -Slot 1 -Map 'ut=8511' } 'не CRM стенда'
 
+# Скрипты сборки эталона работают только с копиями стенда (проверка до COM).
+Fails 'etalon-orgs отказывает общей CRM' { & (Join-Path $PSScriptRoot '..\etalon-orgs.ps1') -Ib 'C:\Бух42\mcp-local\crm' } 'не копия CRM стенда'
+Fails 'etalon-demo отказывает общему стенду' { & (Join-Path $PSScriptRoot '..\etalon-demo.ps1') -Dir 'C:\Бух42\mcp-local' } 'не стенд'
+Fails 'etalon-orgs отказывает CRM эталона' { & (Join-Path $PSScriptRoot '..\etalon-orgs.ps1') -Ib 'C:\buh42-stends\_etalon\crm' } 'не копия CRM стенда'
+Fails 'etalon-demo отказывает шаблонам' { & (Join-Path $PSScriptRoot '..\etalon-demo.ps1') -Dir 'C:\buh42-stends\_template' } 'не стенд'
+Fails 'etalon-orgs не берёт БП в -Links' { & (Join-Path $PSScriptRoot '..\etalon-orgs.ps1') -Ib 'C:\buh42-stends\s1\crm' -Links 'bp|1|2' } 'не для БП'
+
 # Остаток прерванного удаления виден в списке и убирается следующим Remove.
 New-Item -ItemType Directory "$root\s9.del-1\x" -Force | Out-Null
 Check 'остаток удаления виден в списке' (((Run -Action List) -join "
 ") -match 's9\.del-1')
 Run -Action Remove -Slot 2 -Task 00097 | Out-Null
 Check 'остаток удаления убран' (-not (Test-Path "$root\s9.del-1"))
+
+# Эталон: из стенда сборки (CRM и его базы) в _etalon с etalon.json; New берёт базы из эталона, -From template - из
+# шаблонов; базы, которой нет в эталоне, New не берёт; повторный Etalon заменяет прежний без остатков.
+Run -Action New -Task build -Slot 1 -Bases ut, zup | Out-Null
+[IO.File]::WriteAllText("$root\s1\ut\1Cv8.1CD", 'etalon ut'); [IO.File]::WriteAllText("$root\s1\crm\1Cv8.1CD", 'etalon crm')
+[IO.File]::WriteAllText("$root\s1\etalon-src.json", '{"crm":{"branch":"test","commit":"abc"}}')
+$lock = [IO.File]::Open("$root\s1\zup\1Cv8.1CD", 'Open', 'Read', 'None')
+Fails 'Etalon при открытой базе отказывает' { Run -Action Etalon -Slot 1 -Task build } 'zup'
+$lock.Close()
+Check 'после отказа эталона нет' (-not (Test-Path "$root\_etalon"))
+Fails 'Etalon чужого стенда отвергнут' { Run -Action Etalon -Slot 1 -Task other } 'чужой'
+Run -Action Etalon -Slot 1 -Task build | Out-Null
+$m = [IO.File]::ReadAllText("$root\_etalon\etalon.json") | ConvertFrom-Json
+Check 'эталон: crm, ut, zup и etalon.json' ((Test-Path "$root\_etalon\crm\1Cv8.1CD") -and (Test-Path "$root\_etalon\zup\1Cv8.1CD") -and -not (Test-Path "$root\_etalon\unf"))
+Check 'etalon.json: SHA256 и описание сборки' ($m.bases.ut.sha256 -eq (Get-FileHash "$root\_etalon\ut\1Cv8.1CD" -Algorithm SHA256).Hash -and $m.source.crm.commit -eq 'abc')
+Check 'стенд сборки цел' (Test-Path "$root\s1\stand.json")
+Check '_etalon.new не осталось' (-not (Test-Path "$root\_etalon.new"))
+$out = (Run -Action New -Task fromet -Slot 2 -Bases ut) -join "`n"
+Check 'New берёт базы из эталона' ($out -match '_etalon' -and [IO.File]::ReadAllText("$root\s2\ut\1Cv8.1CD") -eq 'etalon ut' -and [IO.File]::ReadAllText("$root\s2\crm\1Cv8.1CD") -eq 'etalon crm')
+Run -Action Remove -Slot 2 -Task fromet | Out-Null
+Run -Action New -Task fromtpl -Slot 2 -Bases ut -From template | Out-Null
+Check 'New -From template берёт шаблон' ([IO.File]::ReadAllText("$root\s2\ut\1Cv8.1CD") -eq 'base ut')
+Run -Action Remove -Slot 2 -Task fromtpl | Out-Null
+Fails 'базы, которой нет в эталоне, New не берёт' { Run -Action New -Task nounf -Slot 2 -Bases unf } 'эталон собран без неё'
+Check 'отказ не занял стенд' (-not (Test-Path "$root\s2"))
+[IO.File]::WriteAllText("$root\s1\ut\1Cv8.1CD", 'etalon ut v2')
+Run -Action Etalon -Slot 1 -Task build | Out-Null
+Check 'повторный Etalon заменил эталон' ([IO.File]::ReadAllText("$root\_etalon\ut\1Cv8.1CD") -eq 'etalon ut v2')
+Check 'прежнего эталона не осталось' (-not (Get-ChildItem $root -Directory -Filter '_etalon.old-*'))
+# Новый эталон не встал на место (переименование _etalon.new отказало - подмена Rename-Item, видимая скрипту): прежний
+# эталон возвращается на место; прерванная замена без эталона - ошибка New, а не тихий переход на шаблоны.
+function Rename-Item { param($Path, $NewName) if ($NewName -eq '_etalon' -and "$Path" -like '*_etalon.new') { throw 'отказ переименования' }; Microsoft.PowerShell.Management\Rename-Item $Path $NewName }
+[IO.File]::WriteAllText("$root\s1\ut\1Cv8.1CD", 'etalon ut v3')
+Fails 'Etalon: новый эталон не встал - ошибка' { Run -Action Etalon -Slot 1 -Task build } 'не встал на место'
+Remove-Item Function:\Rename-Item
+Check 'прежний эталон цел' ([IO.File]::ReadAllText("$root\_etalon\ut\1Cv8.1CD") -eq 'etalon ut v2' -and (Test-Path "$root\_etalon\etalon.json"))
+Remove-Item -Recurse -Force "$root\_etalon.new" -ErrorAction SilentlyContinue
+Rename-Item "$root\_etalon" '_etalon.old-1'
+Fails 'прерванная замена эталона - ошибка, а не шаблоны' { Run -Action New -Task half -Slot 2 -Bases ut } 'не встал на место'
+Rename-Item "$root\_etalon.old-1" '_etalon'
+Remove-Item -Recurse -Force "$root\_etalon"
+Fails '-From etalon без эталона - ошибка' { Run -Action New -Task noet -Slot 2 -Bases ut -From etalon } 'эталона нет'
+Run -Action Remove -Slot 1 -Task build | Out-Null
 
 if ($env:KEEP_TEST) { exit [int][bool]$fail }
 [IO.Directory]::Delete($t, $true)

@@ -1,5 +1,5 @@
 ﻿param(
-  [ValidateSet('Template', 'Cert', 'New', 'Crm', 'Start', 'Stop', 'Remove', 'List')][string]$Action = 'List',
+  [ValidateSet('Template', 'Cert', 'New', 'Crm', 'Start', 'Stop', 'Remove', 'List', 'Etalon')][string]$Action = 'List',
   [string]$Task = '',                       # имя задачи (подпись стенда), например 00106; для Crm/Stop/Remove - чей стенд
   [int]$Slot = 0,                           # номер стенда 1..MaxSlots; в New 0 - первый свободный
   [string[]]$Bases = @('ut', 'unf', 'zup', 'ka'),
@@ -8,6 +8,7 @@
   [switch]$AnyTask,                         # Crm/Start/Stop/Remove без сверки -Task со стендом (когда задача стенда закончилась)
   [switch]$NoStart, [switch]$NoCrm,         # для проверки скрипта без Apache и без COM
   [switch]$Trust,                           # Cert: доверить сертификат (окно Windows - только когда человек у компьютера)
+  [ValidateSet('', 'etalon', 'template')][string]$From = '',   # New: из эталона (_etalon) или шаблонов (_template); пусто - эталон, если он есть
   [int]$MaxSlots = 3,
   [string]$Root = 'C:\buh42-stends',        # только латиница без пробелов: Apache не открывает пути с кириллицей
   [string]$Source = 'C:\Бух42\mcp-local',   # откуда шаблон берёт базы (общий стенд MCP)
@@ -88,12 +89,24 @@ function Open-TemplateLock([bool]$write) {
   }
   throw 'шаблоны заняты больше 10 минут (идёт Template или New)'
 }
+# Откуда New копирует базы: эталон (_etalon: CRM ветки test со связанными организациями, демо-базы со сведёнными ИНН,
+# etalon.json) или прежние шаблоны (_template). По умолчанию эталон, если он есть.
+function Get-SourceDir() {
+  $et = Join-Path $Root '_etalon'
+  # Прерванная замена эталона (есть _etalon.new или _etalon.old-*, а эталона нет) - ошибка, а не тихий переход на шаблоны.
+  if ($From -ne 'template' -and -not (Test-Path "$et\etalon.json") -and (Get-ChildItem $Root -Directory -Filter '_etalon.*' -ErrorAction SilentlyContinue)) {
+    throw "эталон заменялся и не встал на место (есть $((Get-ChildItem $Root -Directory -Filter '_etalon.*').Name -join ', ')): верните папку в _etalon или -From template"
+  }
+  if ($From -eq 'template' -or ($From -eq '' -and -not (Test-Path "$et\etalon.json"))) { return (Join-Path $Root '_template') }
+  if (-not (Test-Path "$et\etalon.json")) { throw 'эталона нет: -Action Etalon -Slot <стенд сборки> (stend/etalon.md)' }
+  $et
+}
 # Копия файла базы. Источник открыт без права записи для других: пока копируется, базу никто не изменит.
-function Copy-Base([string]$from, [string]$to, [string]$share) {
+function Copy-Base([string]$fromFile, [string]$to, [string]$share) {
   New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
   $tmp = "$to.part"
   try {
-    $src = [IO.File]::Open($from, 'Open', 'Read', $share)
+    $src = [IO.File]::Open($fromFile, 'Open', 'Read', $share)
     try { $dst = [IO.File]::Create($tmp); try { $src.CopyTo($dst, 8MB) } finally { $dst.Close() } } finally { $src.Close() }
     Move-Item -Force $tmp $to
   } finally { if (Test-Path $tmp) { Remove-Item -Force $tmp } }
@@ -212,10 +225,10 @@ switch ($Action) {
     $lock = Open-TemplateLock $true
     try {
       foreach ($b in @('crm') + @($AllBases | Where-Object { $_ -ne 'bp' -or $WithBp })) {
-        $from = Join-Path $Source "$b\1Cv8.1CD"; $to = Join-Path $tpl "$b\1Cv8.1CD"
-        if (-not (Test-Path $from)) { "${b}: нет в $Source"; continue }
+        $fromFile = Join-Path $Source "$b\1Cv8.1CD"; $to = Join-Path $tpl "$b\1Cv8.1CD"
+        if (-not (Test-Path $fromFile)) { "${b}: нет в $Source"; continue }
         if ((Test-Path $to) -and -not $Force) { "${b}: шаблон уже есть"; continue }
-        try { Copy-Base $from $to 'None'; "${b}: шаблон обновлён" }
+        try { Copy-Base $fromFile $to 'None'; "${b}: шаблон обновлён" }
         catch { if (Test-SharingViolation $_) { "${b}: занята (IIS или клиент 1С), шаблон не обновлён - повторить позже" } else { throw } }
       }
     } finally { $lock.Close() }
@@ -261,8 +274,8 @@ subjectAltName = IP:127.0.0.1, DNS:localhost
     $list = Get-StandBases
     foreach ($n in 1..$MaxSlots) { if (($i = Get-StandInfo $n) -and $i.task -eq $Task) { throw "у задачи $Task уже есть стенд s${n}: -Action Crm/Start или Remove" } }
     if ($Slot -and ($Slot -lt 1 -or $Slot -gt $MaxSlots)) { throw "стенд ${Slot}: допустимо 1..$MaxSlots" }
-    $tpl = Join-Path $Root '_template'
-    foreach ($b in @('crm') + $list) { if (-not (Test-Path "$tpl\$b\1Cv8.1CD")) { throw "нет шаблона ${b}: -Action Template$(if ($b -eq 'bp') { ' -WithBp' })" } }
+    $tpl = Get-SourceDir
+    foreach ($b in @('crm') + $list) { if (-not (Test-Path "$tpl\$b\1Cv8.1CD")) { throw "нет базы $b в $(Split-Path $tpl -Leaf): $(if ($tpl -like '*_etalon') { 'эталон собран без неё, -From template' } else { "-Action Template$(if ($b -eq 'bp') { ' -WithBp' })" })" } }
     if (-not $NoStart) {
       if (-not (Test-Path "$Apache\bin\httpd.exe")) { throw "нет Apache: $Apache" }
       if (-not (Test-Path "$Root\_cert\server.crt")) { throw 'нет сертификата стендов: -Action Cert' }
@@ -275,6 +288,8 @@ subjectAltName = IP:127.0.0.1, DNS:localhost
     # Замок шаблонов берётся до занятия номера: долгое ожидание не держит номер. Номер занимается созданием папки и файла
     # stand.json в режиме CreateNew (создать существующий файл нельзя): два New одновременно не возьмут один стенд.
     $lock = Open-TemplateLock $false
+    # Источник - ещё раз под замком: пока ждали замок, эталон мог смениться (Etalon держит замок на запись).
+    if ((Get-SourceDir) -ne $tpl) { $lock.Close(); throw 'источник стенда сменился, пока ждали замок шаблонов: повторите New' }
     $cand = if ($Slot) { @($Slot) } else { 1..$MaxSlots }
     $Slot = 0; $claim = $null
     foreach ($n in $cand) {
@@ -302,7 +317,45 @@ subjectAltName = IP:127.0.0.1, DNS:localhost
     } catch {
       throw "s$Slot для задачи $Task создан не до конца: $($_.Exception.Message). После исправления -Action Crm/Start -Slot $Slot -Task $Task или -Action Remove -Slot $Slot -Task $Task"
     }
-    "Стенд s$Slot для задачи $Task готов. CRM: $($info.crm) (BUH42_CRM_IB), пользователь claude."
+    "Стенд s$Slot для задачи $Task готов ($(Split-Path $tpl -Leaf)). CRM: $($info.crm) (BUH42_CRM_IB), пользователь claude."
+  }
+
+  'Etalon' {
+    # Эталон из стенда сборки (stend/etalon.md): Apache стенда останавливается, базы стенда (CRM и все его демо-базы)
+    # копируются в _etalon.new, пишется etalon.json (состав, размеры, SHA256 и описание сборки из etalon-src.json стенда),
+    # затем прежний эталон уходит в _etalon.old-<время> и новый встаёт на место - под замком шаблонов (New в это время
+    # не копирует). Базы стенда должны быть закрыты (клиенты 1С, Конфигуратор).
+    $i = Assert-Own $Slot; if (-not $i) { throw "стенда s$Slot нет" }
+    $dir = Get-StandDir $Slot
+    Stop-Stand $Slot
+    $bases = @('crm') + @($i.bases)
+    foreach ($b in $bases) { if (-not (Test-FileFree "$dir\$b\1Cv8.1CD")) { throw "s${Slot}: база $b открыта - закройте 1С и повторите" } }
+    $need = ($bases | ForEach-Object { (Get-Item "$dir\$_\1Cv8.1CD").Length } | Measure-Object -Sum).Sum
+    if ((Get-FreeBytes $Root) -lt $need + 5GB) { throw ("мало места для эталона: нужно {0:N1} ГБ + 5 ГБ запаса" -f ($need / 1GB)) }
+    $new = Join-Path $Root '_etalon.new'; $et = Join-Path $Root '_etalon'
+    # Замок на запись - на всё время (копия около 17 ГБ): New ждёт до 10 минут, второй Etalon не сотрёт чужую _etalon.new.
+    $lock = Open-TemplateLock $true
+    try {
+      if (Test-Path $new) { [IO.Directory]::Delete($new, $true) }
+      $man = [ordered]@{ created = (Get-Date -Format 'yyyy-MM-dd HH:mm'); from = "s$Slot ($($i.task))"; bases = [ordered]@{} }
+      $src = Join-Path $dir 'etalon-src.json'   # что собрано: ветка и коммит CRM, связи организаций - пишет сборщик
+      if (Test-Path $src) { $man.source = [IO.File]::ReadAllText($src) | ConvertFrom-Json }
+      foreach ($b in $bases) {
+        Copy-Base "$dir\$b\1Cv8.1CD" "$new\$b\1Cv8.1CD" 'Read'
+        $man.bases[$b] = [ordered]@{ size = (Get-Item "$new\$b\1Cv8.1CD").Length; sha256 = (Get-FileHash "$new\$b\1Cv8.1CD" -Algorithm SHA256).Hash }
+        "эталон ${b}: скопирована"
+      }
+      [IO.File]::WriteAllText("$new\etalon.json", ($man | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding $false))
+      $old = $null
+      if (Test-Path $et) { $old = "_etalon.old-$(Get-Date -Format 'yyyyMMddHHmmss')"; Rename-Item $et $old }
+      try { Rename-Item $new '_etalon' }
+      catch { if ($old) { Rename-Item (Join-Path $Root $old) '_etalon' }; throw "новый эталон не встал на место ($($_.Exception.Message)); прежний эталон оставлен, новый - в _etalon.new" }
+    } catch { if ((Test-Path $new) -and -not $_.Exception.Message.StartsWith('новый эталон')) { try { [IO.Directory]::Delete($new, $true) } catch {} }; throw }
+    finally { $lock.Close() }
+    foreach ($d in Get-ChildItem $Root -Directory -Filter '_etalon.old-*') {
+      try { [IO.Directory]::Delete($d.FullName, $true) } catch { "прежний эталон $($d.Name) пока не удалить: $($_.Exception.Message)" }
+    }
+    "эталон сохранён: $et (баз $($bases.Count)); стенды задач New берут базы из него. Apache стенда сборки остановлен (-Action Start или Remove)"
   }
 
   'Crm' { $i = Assert-Own $Slot; if (-not $i) { throw "стенда s$Slot нет" }; Invoke-Crm $Slot $i }
