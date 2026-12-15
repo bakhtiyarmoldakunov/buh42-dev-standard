@@ -303,6 +303,12 @@ $rules = @(
 $hits = New-Object Collections.ArrayList
 foreach ($a in $added) {
     $text = $a[2]
+    # Рабочий код (не расширение тестов) не знает о тестах и не выполняет код строкой (журнал процесса №83): ссылка на
+    # тестовые модули и отключение проверки Вычислить/Выполнить или безопасного режима - только с согласия пользователя.
+    if ($a[0] -notlike 'src/extensions/Buh42_CRM_Tests/*') {
+        if ($text -match '(ТестыMCP|Тест_Юнит_\w+|Эмулятор_\w+|ЮТест|ЮТ_\w+|Мокито)') { [void]$hits.Add("  - $($a[0]):$($a[1]) ссылка на тестовый модуль в рабочем коде") }
+        if ($text -match 'BSLLS:(ExecuteExternalCode|DisableSafeMode)-off') { [void]$hits.Add("  - $($a[0]):$($a[1]) отключена проверка $($Matches[1]) (нужно согласие пользователя)") }
+    }
     if ($a[0] -like 'src/extensions/Buh42_CRM_Tests/*' -and $text -match 'synthetic') { continue }   # синтетика тестов
     foreach ($r in $rules) { if ($text -match $r.R) { [void]$hits.Add("  - $($a[0]):$($a[1]) $($r.N)") } }
     # ИНН - 10 или 12 цифр (не внутри шестнадцатеричных строк и UUID) с верной контрольной суммой: синтетические
