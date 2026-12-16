@@ -61,7 +61,7 @@ powershell -ExecutionPolicy Bypass -File C:\projects\buh42-dev-standard\stend\sc
 # остановить и запустить Apache стенда (например после перезагрузки)
 ... task-stand.ps1 -Action Stop -Slot 1 -Task 00106
 ... task-stand.ps1 -Action Start -Slot 1 -Task 00106
-# удалить после работы (закрыть клиенты 1С этого стенда)
+# удалить, когда запрос задачи выехал на бету (раньше — только при нехватке памяти или диска, process.md №95; закрыть клиенты 1С этого стенда)
 ... task-stand.ps1 -Action Remove -Slot 1 -Task 00106
 ```
 
