@@ -48,7 +48,7 @@ function Run-Tests([string]$tag) {
     $res = @{}
     foreach ($tc in $x.SelectNodes("//*[local-name()='testcase']")) {
         $bad = $tc.SelectNodes("*[local-name()='failure' or local-name()='error']").Count -gt 0
-        $res[[string]$tc.name] = -not $bad
+        $res[[string]$tc.GetAttribute('classname') + ' ' + [string]$tc.name] = -not $bad   # ключ - «Модуль.Метод описание»: -Tests принимает и имя процедуры теста, и часть описания
         if ($bad -and $tag -eq 'старый-код') {   # текст падения нужен для сверки с ожиданием tester-1c (шаг 4 порядка)
             $f = $tc.SelectSingleNode("*[local-name()='failure' or local-name()='error']")
             $m = (([string]$f.GetAttribute('message') + ' ' + [string]$f.InnerText) -replace '\s+', ' ').Trim()
