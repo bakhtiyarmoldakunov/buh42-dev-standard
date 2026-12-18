@@ -23,4 +23,4 @@
 | [mcp-00059-scheta-i-akty.md](mcp-00059-scheta-i-akty.md) | 00059 «Формирование счетов и актов» через MCP | 28 (15 ваших, 7 Claude, 7 вопросов — все решены) | 0 (постановка подтверждена 09.12) |
 | [mcp-00107-fajl-nalogovoj-nagruzki.md](mcp-00107-fajl-nalogovoj-nagruzki.md) | 00107 «Заполнение файла налоговой нагрузки» через MCP | 19 (2 ваших, 17 Claude) | 0 (код ждёт п. 8 заявки MCP) |
 | [00106-analiz-zadolzhennosti.md](00106-analiz-zadolzhennosti.md) | 00106 «Анализ задолженности по покупателям» через MCP | 24 | см. файл |
-| [directbank-akkaunty.md](directbank-akkaunty.md) | ДиректБанк и пересылка СМС для других аккаунтов (БухБалтик) | 8 (3 ваших, 5 Claude) | 0 |
+| [directbank-akkaunty.md](directbank-akkaunty.md) | ДиректБанк и пересылка СМС для других аккаунтов (БухБалтик) | 9 (4 ваших, 5 Claude) | 0 |
