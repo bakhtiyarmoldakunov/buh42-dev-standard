@@ -2,7 +2,8 @@
   "diagnostics": {
     "parameters": {
       "NumberOfParams": {
-        "maxParamsCount": 4
+        "maxParamsCount": 7,
+        "maxValuedParamsCount": 3
       }
     }
   }

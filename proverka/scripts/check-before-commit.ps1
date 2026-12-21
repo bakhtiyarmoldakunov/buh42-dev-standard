@@ -27,7 +27,7 @@ $Reports = Join-Path $Root 'reports'
 $Work = Join-Path $env:TEMP ('check-before-commit-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $Java = $(if ($env:BUH42_JAVA) { $env:BUH42_JAVA } else { 'C:\Tools\jdk\jdk-21.0.12.1+1\bin\java.exe' })
 $BslJar = 'C:\Tools\1c-ai\bsl-language-server-1.1.0-rc.5-exec.jar'
-$BslRules = Join-Path $Tools 'bsl-language-server.json'   # правила анализатора: предел параметров метода 4 (решение №62)
+$BslRules = Join-Path $Tools 'bsl-language-server.json'   # правила анализатора: пределы параметров метода 7 и 3 со значениями по умолчанию (стандарт ИТС, решение №115)
 $V8 = Join-Path $(if ($env:BUH42_V8_BIN) { $env:BUH42_V8_BIN } else { 'C:\Program Files (x86)\1cv8\8.5.4.1306\bin' }) '1cv8.exe'
 $Ps32 = 'C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
 $Ib = $(if ($env:BUH42_CRM_IB) { $env:BUH42_CRM_IB } else { 'C:\Users\user\Documents\tardis' })
@@ -105,7 +105,7 @@ else {
         }
     }
     $diag = @{}
-    # Без файла правил предел параметров был бы 7 (по умолчанию): шаг не пройден.
+    # Без файла правил шаг не пройден: пределы должны быть заданы явно.
     $noRules = -not (Test-Path -LiteralPath $BslRules)
     $bslOk = -not $noRules
     foreach ($kind in 'new', 'old') {
@@ -408,7 +408,7 @@ $ready = -not ($Steps.Values | Where-Object { -not $_.Ok })
 $date = Get-Date -Format 'yyyy-MM-dd_HHmm'
 $file = Join-Path $Reports "$safeBranch-$date.md"
 $md = @("# Проверка до коммита: $branch", '', "- Рабочая копия: $Worktree", "- База: $Base", "- Дата: $(Get-Date -Format 'yyyy-MM-dd HH:mm')",
-    "- Хеш состояния: $StateHash", "- BSL LS: $(Split-Path $BslJar -Leaf), правила - $(Split-Path $BslRules -Leaf) рядом со скриптом (предел параметров метода 4), остальное по умолчанию",
+    "- Хеш состояния: $StateHash", "- BSL LS: $(Split-Path $BslJar -Leaf), правила - $(Split-Path $BslRules -Leaf) рядом со скриптом (пределы параметров метода 7 и 3 со значениями по умолчанию), остальное по умолчанию",
     "- Итог: **$(if ($ready) { 'готово к коммиту' } else { 'не готово' })**", '', '| Шаг | Результат |', '|---|---|')
 foreach ($k in $Steps.Keys) { $md += "| $k | $(if ($Steps[$k].Ok) { 'пройден' } else { 'НЕ пройден' }) |" }
 $md += ''
