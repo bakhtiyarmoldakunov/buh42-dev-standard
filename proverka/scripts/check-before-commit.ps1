@@ -334,6 +334,15 @@ foreach ($f in (Invoke-GitText @('diff', '--name-only', $Base))) {
     $n1 = @(Invoke-GitText @('diff', '--numstat', $Base, '--', $f)) -join ''; $n2 = @(Invoke-GitText @('diff', '--numstat', '--ignore-cr-at-eol', $Base, '--', $f)) -join ''
     if ($n1 -ne $n2) { $eol += "  - $f (меняются переводы строк)" }
 }
+# Новые файлы (в диффе и неотслеживаемые) - без одиночных LF: формат файлов репозитория - CRLF (ревью !162, 22.12;
+# сравнение с базой выше новый файл не ловит).
+$newFiles = @(Invoke-GitText @('diff', '--name-only', '--diff-filter=A', $Base)) + @(Invoke-GitText @('ls-files', '--others', '--exclude-standard'))
+foreach ($f in ($newFiles | Where-Object { $_ -match '\.(bsl|xml)$' })) {
+    $full = Join-Path $Worktree $f; if (-not (Test-Path -LiteralPath $full)) { continue }
+    $bytes = [IO.File]::ReadAllBytes($full); $lf = 0
+    for ($i = 0; $i -lt $bytes.Length; $i++) { if ($bytes[$i] -eq 10 -and ($i -eq 0 -or $bytes[$i - 1] -ne 13)) { $lf++ } }
+    if ($lf) { $eol += "  - $f (новый файл: строк с LF без CR - $lf)" }
+}
 $foreign = @($changed | Where-Object { $_ -notlike 'src/*' } | ForEach-Object { "  - $_" })
 $dOk = $hits.Count -eq 0 -and $wsOnly.Count -eq 0 -and $eol.Count -eq 0 -and $foreign.Count -eq 0
 $dText = "данные клиентов и секреты: $($hits.Count); только пробелы/переводы строк: $($wsOnly.Count); смена переводов строк: $($eol.Count); файлы вне src: $($foreign.Count)" +
