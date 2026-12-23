@@ -57,4 +57,5 @@ foreach ($b in $Bases) {
   "${b}: расширение $Version загружено, копия до обновления - $bak"; $done++
 }
 "обновлено баз: $done, не обновлено: $failed"
+'дальше: снять tools/list (tools.ps1) и сверить охрану пути чтения CRM - check-mcp-write-tools.ps1 (расхождение - код 1)'
 if ($failed -or -not $done) { exit 1 }
