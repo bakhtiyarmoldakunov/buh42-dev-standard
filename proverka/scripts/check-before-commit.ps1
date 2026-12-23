@@ -360,7 +360,8 @@ foreach ($a in $added) {
     $text = $a[2].TrimEnd("`r"); $where = "  - $($a[0]):$($a[1])"
     if ($text.Replace("`t", '    ').Length -gt 120) { [void]$style.Add("$where длиннее 120 знаков") }
     if ($text -cmatch '[ёЁ]') { [void]$style.Add("$where буква «ё»") }
-    if ($text -match '(?i)(?<![\wА-Яа-яЁё])КАК\s+[A-Za-zА-Яа-яЁё]\d?(?=[\s,;)"]|$)') { [void]$style.Add("$where однобуквенный псевдоним в запросе") }
+    # Псевдоним: только КАК прописными и не в строке комментария («как в ...» в тексте - не псевдоним).
+    if ($text -notmatch '^\s*//' -and $text -cmatch '(?<![\wА-Яа-яЁё])КАК\s+[A-Za-zА-Яа-яЁё]\d?(?=[\s,;)"]|$)') { [void]$style.Add("$where однобуквенный псевдоним в запросе") }
     if ($text -match '^\s*[A-Za-zА-Яа-яЁё]\d?\s*=(?!=)' -or $text -match '(?i)^\s*Для\s+Каждого\s+[A-Za-zА-Яа-яЁё]\d?\s+Из\b') {
         [void]$style.Add("$where однобуквенное имя переменной")
     }
