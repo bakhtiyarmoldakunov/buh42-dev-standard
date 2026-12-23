@@ -543,7 +543,9 @@ Step 'е4. Порча строк' $mtOk $mtText
 # только если названа в -CoverageExceptions.
 $cvText = 'не отмечено (-CoverageXml <genericCoverage XML>) - не готово'; $cvOk = $false
 if ($CoverageXml) {
-    $cvScript = Join-Path $Tools 'coverage\coverage-check.ps1'
+    # Скрипт покрытия лежит в proverka\coverage (рядом с папкой скриптов); старое место - для копий, где он рядом.
+    $cvScript = Join-Path (Split-Path $Tools) 'coverage\coverage-check.ps1'
+    if (-not (Test-Path $cvScript)) { $cvScript = Join-Path $Tools 'coverage\coverage-check.ps1' }
     if (-not (Test-Path -LiteralPath $cvScript)) { $cvText = "нет скрипта $cvScript" }
     else {
         $cvOut = @(& (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $cvScript -Base $Base -Worktree $Worktree -Coverage $CoverageXml 2>&1 | ForEach-Object { "$_" })
