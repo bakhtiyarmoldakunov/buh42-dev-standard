@@ -1,0 +1,60 @@
+{
+    "Failures":  [
+
+                 ],
+    "Report":  "feature_mcp-release-2-cost-2026-12-10_1447.md",
+    "Steps":  [
+                  {
+                      "Ok":  true,
+                      "Name":  "а. Файлы",
+                      "Text":  "изменено файлов: 23, удалено: 0, .bsl: 18"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "б. BSL LS",
+                      "Text":  "файлов: 18; новых замечаний: 598, блокирующих: 10\nMagicNumber: 274; NestedFunctionInParameters: 68; MissingParameterDescription: 46; NumberOfValuesInStructureConstructor: 40; MissingReturnedValueDescription: 35; LineLength: 35; DuplicateStringLiteral: 25; DeprecatedMethodCall: 16; LatinAndCyrillicSymbolInWord: 12; Typo: 11; NestedConstructorsInStructureDeclaration: 9; IfConditionComplexity: 7; IfElseIfEndsWithElse: 5; MissingTemporaryFileDeletion: 3; WrongUseOfRollbackTransactionMethod: 2; AssignAliasFieldsInQuery: 2; UnusedLocalVariable: 2; PairingBrokenTransaction: 2; PublicMethodsDescription: 1; QueryNestedFieldsByDot: 1; UsingFindElementByString: 1; NumberOfParams: 1\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2295 PairingBrokenTransaction (Error)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2328 PairingBrokenTransaction (Error)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2662 UnusedLocalVariable (Warning)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2769 UnusedLocalVariable (Warning)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2357 MissingTemporaryFileDeletion (Error)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:3667 MissingTemporaryFileDeletion (Error)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:3713 MissingTemporaryFileDeletion (Error)\n  - src/extensions/Buh42_CRM_Agent/CommonModules/bca_MCPТранспорт/Ext/Module.bsl:1139 NumberOfParams (Information)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2310 WrongUseOfRollbackTransactionMethod (Error)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2344 WrongUseOfRollbackTransactionMethod (Error)"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "Загрузка в локальную CRM",
+                      "Text":  "основная конфигурация: ошибка загрузки; Buh42_CRM_Agent: загрузка , обновление -2; Buh42_CRM_Tests: загрузка , обновление -2"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "в. CheckModules и CheckConfig",
+                      "Text":  "основная: ошибки, код ; Buh42_CRM_Agent: ошибки, код ; Buh42_CRM_Tests: ошибки, код ; CheckConfig расширений: новых сообщений 0 (блокирующих 0), известных в измененных модулях 0"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "г. Тесты YaXUnit",
+                      "Text":  "пропущены (-SkipTests)"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "д. Запрещенное в диффе",
+                      "Text":  "данные клиентов и секреты: 0; только пробелы/переводы строк: 0; смена переводов строк: 1; файлы вне src: 0; список имен баз прода не задан (prod-names.sha256)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl (меняются переводы строк)"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "ж. Интеграционные тесты",
+                      "Text":  "не запускались локально: модулей 545, из них обращаются к измененным объектам 65. Причина: локальная CRM - копия прода; полный набор идет только на тестовой базе, собранной из ветки, как на CI."
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "е1. Тест падает на старом коде",
+                      "Text":  "не отмечено (-FailingTest): напоминание - тест должен падать без правки"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "е2. Независимое ревью",
+                      "Text":  "не отмечено (-Review \"\u003cраунд\u003e:чисто\") - не готово"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "е3. Реальный стенд",
+                      "Text":  "не отмечено (-RealStand \"\u003cстенд\u003e; \u003cбазы и версии\u003e; \u003cчто вызвано\u003e; \u003cсверка с базой\u003e\") - не готово"
+                  }
+              ],
+    "Hash":  "46e05d59ecf32c648ae7ee836898f806da075605267cb890be81cd946c096600",
+    "Base":  "49652d48"
+}

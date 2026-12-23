@@ -1,0 +1,94 @@
+{
+    "Failures":  [
+                     "13. Сервисные операции через MCP - признак аккаунта [Сервер]",
+                     "14.11 Смещение не поддерживается",
+                     "Вид базы в карточке, З4: база КА - отказ расширения, карточка ka, записей нет",
+                     "Вид базы в карточке, Ч22н: bp у аккаунта с флажком и пустая у другого - bp",
+                     "ИсполняемыеСценарии",
+                     "Очередь сообщений: хеши [Сервер]",
+                     "Покрытие организаций, М5: 00071 - организации прочитаны, вид базы не получен - ответ с ошибкой",
+                     "Проверка после КОРП: явный Removed помечает карточку",
+                     "Синхронизация: ПовторУдаления",
+                     "Синхронизация: Свойства500",
+                     "Синхронизация: СервисОтключен",
+                     "Синхронизация: Удален",
+                     "Совместимость: Активный",
+                     "Совместимость: Восстановление",
+                     "Совместимость: Отключение",
+                     "Совместимость: ОшибкаСвойств",
+                     "Совместимость: ОшибкаСтатуса",
+                     "Совместимость: Свойства",
+                     "Совместимость: Статус",
+                     "Совместимость: Удаление",
+                     "Тест_ОчередьРосбанк",
+                     "Тест_УборкаМессенджераУдаляетПочту",
+                     "Тест_УборкаНеТрогаетЧужое",
+                     "Тест_Юнит_MCP [Сервер]",
+                     "Успешный ответ статуса по-прежнему читается"
+                 ],
+    "Report":  "feature_mcp-release-2-acct-2026-12-14_1908.md",
+    "Steps":  [
+                  {
+                      "Ok":  true,
+                      "Name":  "а. Файлы",
+                      "Text":  "изменено файлов: 46, удалено: 0, .bsl: 33"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "б. BSL LS",
+                      "Text":  "файлов: 33; новых замечаний: 844, блокирующих: 20\nMagicNumber: 305; NestedFunctionInParameters: 100; LineLength: 92; MissingParameterDescription: 83; MissingReturnedValueDescription: 58; NumberOfValuesInStructureConstructor: 52; DuplicateStringLiteral: 33; DeprecatedMethodCall: 17; LatinAndCyrillicSymbolInWord: 13; Typo: 13; IfElseIfEndsWithElse: 12; NestedConstructorsInStructureDeclaration: 9; QueryNestedFieldsByDot: 8; NestedStatements: 8; IfConditionComplexity: 8; NumberOfParams: 6; LogicalOrInTheWhereSectionOfQuery: 4; PublicMethodsDescription: 3; SetPrivilegedMode: 3; MissingTemporaryFileDeletion: 3; DuplicatedInsertionIntoCollection: 2; CommitTransactionOutsideTryCatch: 2; AssignAliasFieldsInQuery: 2; WrongUseOfRollbackTransactionMethod: 2; UnusedLocalVariable: 2; PairingBrokenTransaction: 2; UsingFindElementByString: 1; NestedTernaryOperator: 1\n  - src/extensions/Buh42_CRM_Agent/CommonModules/bca_ПроверкаРасчетногоСчета/Ext/Module.bsl:225 NumberOfParams (Information)\n  - src/extensions/Buh42_CRM_Agent/CommonModules/bca_ПроверкаРасчетногоСчета/Ext/Module.bsl:250 NumberOfParams (Information)\n  - src/extensions/Buh42_CRM_Agent/CommonModules/bca_ПроверкаРасчетногоСчета/Ext/Module.bsl:323 NumberOfParams (Information)\n  - src/configuration/CommonModules/ВыполнениеРегламентныхЗаданий/Ext/Module.bsl:16150 SetPrivilegedMode (Warning)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2359 WrongUseOfRollbackTransactionMethod (Error)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2393 WrongUseOfRollbackTransactionMethod (Error)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2711 UnusedLocalVariable (Warning)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2818 UnusedLocalVariable (Warning)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2344 PairingBrokenTransaction (Error)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2377 PairingBrokenTransaction (Error)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_MCP/Ext/Module.bsl:6792 NumberOfParams (Information)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2406 MissingTemporaryFileDeletion (Error)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:4185 MissingTemporaryFileDeletion (Error)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:4232 MissingTemporaryFileDeletion (Error)\n  - src/configuration/InformationRegisters/ЧатБоты_Почта/Ext/ManagerModule.bsl:3260 NumberOfParams (Information)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Почта_Сценарий_ПересылкаВедущему/Ext/Module.bsl:10 SetPrivilegedMode (Warning)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Почта_Сценарий_ПересылкаВедущему/Ext/Module.bsl:246 SetPrivilegedMode (Warning)\n  - src/configuration/InformationRegisters/ЧатБоты_Почта/Ext/ManagerModule.bsl:2538 CommitTransactionOutsideTryCatch (Error)\n  - src/configuration/InformationRegisters/ЧатБоты_Почта/Ext/ManagerModule.bsl:2835 CommitTransactionOutsideTryCatch (Error)\n  - src/extensions/Buh42_CRM_Agent/CommonModules/bca_MCPТранспорт/Ext/Module.bsl:1139 NumberOfParams (Information)"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "Загрузка в локальную CRM",
+                      "Text":  "основная конфигурация: ошибка загрузки; Buh42_CRM_Agent: загрузка 0, обновление 0; Buh42_CRM_Tests: загрузка 0, обновление 0"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "в. CheckModules и CheckConfig",
+                      "Text":  "основная: ошибок нет; Buh42_CRM_Agent: ошибок нет; Buh42_CRM_Tests: только известное (ЮТИсполнительСлужебныйКлиент); CheckConfig расширений: новых сообщений 959 (блокирующих 3), известных в измененных модулях 0\n  - Buh42_CRM_Agent ОбщийМодуль.bca_MCPВидыБаз.Модуль Возможно ошибочное свойство: \"Базы\"\n  - Buh42_CRM_Agent ОбщийМодуль.bca_MCPТранспорт.Модуль Возможно ошибочное свойство: \"VPS\"\n  - Buh42_CRM_Agent ОбщийМодуль.bca_MCPШаблоны.Модуль Возможно ошибочное свойство: \"Аккаунты\"\n  - Buh42_CRM_Agent ОбщийМодуль.bca_MCPШаблоны.Модуль Возможно ошибочный параметр: \"СправочникСсылка.Базы\"\n  - Buh42_CRM_Agent ОбщийМодуль.bca_ПроверкаРасчетногоСчета.Модуль Возможно ошибочное свойство: \"Базы\"\n  - Buh42_CRM_Tests HTTPСервис.Эмулятор_Core.Модуль Возможно ошибочное свойство: \"EFSOL_ServiceToken\"\n  - Buh42_CRM_Tests HTTPСервис.Эмулятор_Core.Модуль Возможно ошибочное свойство: \"HTTP_Core\"\n  - Buh42_CRM_Tests HTTPСервис.Эмулятор_Core.Модуль Возможно ошибочное свойство: \"Аккаунты\"\n  - Buh42_CRM_Tests HTTPСервис.Эмулятор_Core.Модуль Возможно ошибочное свойство: \"Пользователи\"\n  - Buh42_CRM_Tests HTTPСервис.Эмулятор_Core.Модуль Возможно ошибочное свойство: \"РабочаяБаза\"\n  - Buh42_CRM_Tests HTTPСервис.Эмулятор_Core.Модуль Возможно ошибочное свойство: \"РазрешитьСинхронизациюСЯдром\"\n  - Buh42_CRM_Tests ОбщийМодуль.CiПодготовкаТестовойБазы.Модуль Возможно ошибочное свойство: \"АдресПубликацииТардис\"\n  - Buh42_CRM_Tests ОбщийМодуль.ВыполнениеРегламентныхЗаданий.Модуль Возможно ошибочное свойство: \"КаталогСлужебныхФайлов\"\n  - Buh42_CRM_Tests ОбщийМодуль.ВыполнениеРегламентныхЗаданий.Модуль Возможно ошибочное свойство: \"КонтактныеЛица\"\n  - Buh42_CRM_Tests ОбщийМодуль.ВыполнениеРегламентныхЗаданий.Модуль Возможно ошибочное свойство: \"ОрганизацииБаз\"\n  - Buh42_CRM_Tests ОбщийМодуль.ВыполнениеРегламентныхЗаданий.Модуль Возможно ошибочное свойство: \"ПериодОбработкиБанковскихВыписок\"\n  - Buh42_CRM_Tests ОбщийМодуль.ВыполнениеРегламентныхЗаданий.Модуль Возможно ошибочное свойство: \"ЧатБоты_ВидыГруппКонтактов\"\n  - Buh42_CRM_Tests ОбщийМодуль.ВыполнениеРегламентныхЗаданий.Модуль Возможно ошибочное свойство: \"ЧатБоты_ВидыТем\"\n  - Buh42_CRM_Tests ОбщийМодуль.ВыполнениеРегламентныхЗаданий.Модуль Возможно ошибочное свойство: \"ЧатБоты_ГруппыКонтактов\"\n  - Buh42_CRM_Tests ОбщийМодуль.ВыполнениеРегламентныхЗаданий.Модуль Возможно ошибочное свойство: \"ЧатБоты_Почта\""
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "г. Тесты YaXUnit",
+                      "Text":  "область: unit; модулей в прогоне: 18, тестов: 350, упало новых: 23, не подтверждено (падают в локальной копии прода во всех ветках, ждут базового прогона на test): 2\n  не подтверждено: Тест_ОчередьРосбанк; Тест_УборкаНеТрогаетЧужое\n  - 13. Сервисные операции через MCP - признак аккаунта [Сервер]\n  - 14.11 Смещение не поддерживается\n  - Вид базы в карточке, З4: база КА - отказ расширения, карточка ka, записей нет\n  - Вид базы в карточке, Ч22н: bp у аккаунта с флажком и пустая у другого - bp\n  - ИсполняемыеСценарии\n  - Очередь сообщений: хеши [Сервер]\n  - Покрытие организаций, М5: 00071 - организации прочитаны, вид базы не получен - ответ с ошибкой\n  - Проверка после КОРП: явный Removed помечает карточку\n  - Синхронизация: ПовторУдаления\n  - Синхронизация: Свойства500\n  - Синхронизация: СервисОтключен\n  - Синхронизация: Удален\n  - Совместимость: Активный\n  - Совместимость: Восстановление\n  - Совместимость: Отключение\n  - Совместимость: ОшибкаСвойств\n  - Совместимость: ОшибкаСтатуса\n  - Совместимость: Свойства\n  - Совместимость: Статус\n  - Совместимость: Удаление\n  - Тест_УборкаМессенджераУдаляетПочту\n  - Тест_Юнит_MCP [Сервер]\n  - Успешный ответ статуса по-прежнему читается"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "д. Запрещенное в диффе",
+                      "Text":  "данные клиентов и секреты: 0; только пробелы/переводы строк: 0; смена переводов строк: 1; файлы вне src: 4; список имен баз прода не задан (prod-names.sha256)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl (меняются переводы строк)\n  - .gitlab-ci.yml\n  - ci/maintenance/README.md\n  - ci/test-maintenance-pipeline.py\n  - docs/mail-lead-forwarding.md"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "ж. Интеграционные тесты",
+                      "Text":  "не запускались локально: модулей 546, из них обращаются к измененным объектам 97. Причина: локальная CRM - копия прода; полный набор идет только на тестовой базе, собранной из ветки, как на CI."
+                  },
+                  {
+                      "Ok":  true,
+                      "Name":  "е1. Тест падает на старом коде",
+                      "Text":  "новые тесты падали на старом коде: порчи «старый код» (T1, A1, C-серия) в таблице порчи"
+                  },
+                  {
+                      "Ok":  true,
+                      "Name":  "е2. Независимое ревью",
+                      "Text":  "раунд и итог: 2:чисто"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "е3. Реальный стенд",
+                      "Text":  "не отмечено (-RealStand \"\u003cстенд\u003e; \u003cбазы и версии\u003e; \u003cчто вызвано\u003e; \u003cсверка с базой\u003e\") - не готово"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "е4. Порча строк",
+                      "Text":  "файл: D:\\Temp\\crm-r2\\r14\\mt\\acct.md; строк порчи: 7; выжило: 0; метка состояния @5a01f55b: НЕТ (таблица снята на другом состоянии или без метки)"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "е5. Покрытие",
+                      "Text":  "нет скрипта D:\\projects\\buh42-dev-standard\\proverka\\scripts\\coverage\\coverage-check.ps1"
+                  }
+              ],
+    "Hash":  "5a01f55b35fc8b1a595dac69baa199684d48f242cc6defe0ed1906f4d792728b",
+    "Base":  "49652d48"
+}

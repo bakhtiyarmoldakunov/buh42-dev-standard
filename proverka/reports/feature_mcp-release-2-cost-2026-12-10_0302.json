@@ -1,0 +1,60 @@
+{
+    "Failures":  [
+
+                 ],
+    "Report":  "feature_mcp-release-2-cost-2026-12-10_0302.md",
+    "Steps":  [
+                  {
+                      "Ok":  true,
+                      "Name":  "а. Файлы",
+                      "Text":  "изменено файлов: 21, удалено: 0, .bsl: 16"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "б. BSL LS",
+                      "Text":  "файлов: 16; новых замечаний: 569, блокирующих: 14\nMagicNumber: 271; NestedFunctionInParameters: 66; MissingParameterDescription: 38; NumberOfValuesInStructureConstructor: 37; MissingReturnedValueDescription: 29; LineLength: 28; DuplicateStringLiteral: 23; DeprecatedMethodCall: 16; LatinAndCyrillicSymbolInWord: 12; Typo: 11; NestedConstructorsInStructureDeclaration: 9; IfConditionComplexity: 7; NumberOfParams: 5; IfElseIfEndsWithElse: 4; MissingTemporaryFileDeletion: 3; AssignAliasFieldsInQuery: 2; WrongUseOfRollbackTransactionMethod: 2; PairingBrokenTransaction: 2; UnusedLocalVariable: 2; UsingFindElementByString: 1; PublicMethodsDescription: 1\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2228 PairingBrokenTransaction (Error)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2261 PairingBrokenTransaction (Error)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_MCP/Ext/Module.bsl:5695 NumberOfParams (Information)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2595 UnusedLocalVariable (Warning)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2702 UnusedLocalVariable (Warning)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2290 MissingTemporaryFileDeletion (Error)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:3473 MissingTemporaryFileDeletion (Error)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:3519 MissingTemporaryFileDeletion (Error)\n  - src/extensions/Buh42_CRM_Agent/CommonModules/bca_MCPТранспорт/Ext/Module.bsl:1139 NumberOfParams (Information)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2243 WrongUseOfRollbackTransactionMethod (Error)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:2277 WrongUseOfRollbackTransactionMethod (Error)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:3090 NumberOfParams (Information)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:3212 NumberOfParams (Information)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl:3288 NumberOfParams (Information)"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "Загрузка в локальную CRM",
+                      "Text":  "основная конфигурация изменена, но не загружена (нет -MainLoadScript); Buh42_CRM_Agent: загрузка 1, обновление -2; Buh42_CRM_Tests: загрузка 1, обновление -2"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "в. CheckModules и CheckConfig",
+                      "Text":  "основная: ошибки, код 1; Buh42_CRM_Agent: ошибки, код 1; Buh42_CRM_Tests: ошибки, код 1; CheckConfig расширений: новых сообщений 0 (блокирующих 0), известных в измененных модулях 0"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "г. Тесты YaXUnit",
+                      "Text":  "пропущены (-SkipTests)"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "д. Запрещенное в диффе",
+                      "Text":  "данные клиентов и секреты: 0; только пробелы/переводы строк: 0; смена переводов строк: 1; файлы вне src: 0; список имен баз прода не задан (prod-names.sha256)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ПараметрыПроверкиСтоимости/Ext/Module.bsl (меняются переводы строк)"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "ж. Интеграционные тесты",
+                      "Text":  "не запускались локально: модулей 545, из них обращаются к измененным объектам 64. Причина: локальная CRM - копия прода; полный набор идет только на тестовой базе, собранной из ветки, как на CI."
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "е1. Тест падает на старом коде",
+                      "Text":  "не отмечено (-FailingTest): напоминание - тест должен падать без правки"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "е2. Независимое ревью",
+                      "Text":  "не отмечено (-Review \"\u003cраунд\u003e:чисто\") - не готово"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "е3. Реальный стенд",
+                      "Text":  "не отмечено (-RealStand \"\u003cстенд\u003e; \u003cбазы и версии\u003e; \u003cчто вызвано\u003e; \u003cсверка с базой\u003e\") - не готово"
+                  }
+              ],
+    "Hash":  "5e8123dab7c4cfa88b4e6f346038f51b654b4308d43cd6404fd4e414c168a13b",
+    "Base":  "49652d48"
+}

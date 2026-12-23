@@ -1,0 +1,60 @@
+{
+    "Failures":  [
+
+                 ],
+    "Report":  "feature_mcp-release-2-tax-r2-2026-12-10_1631.md",
+    "Steps":  [
+                  {
+                      "Ok":  true,
+                      "Name":  "а. Файлы",
+                      "Text":  "изменено файлов: 30, удалено: 0, .bsl: 20"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "б. BSL LS",
+                      "Text":  "файлов: 20; новых замечаний: 474, блокирующих: 6\nMagicNumber: 115; Typo: 79; NestedFunctionInParameters: 63; MissingParameterDescription: 44; LineLength: 44; NumberOfValuesInStructureConstructor: 34; MissingReturnedValueDescription: 33; PublicMethodsDescription: 13; DuplicateStringLiteral: 11; DeprecatedMethodCall: 11; NestedConstructorsInStructureDeclaration: 7; LatinAndCyrillicSymbolInWord: 4; IfElseIfEndsWithElse: 4; UnusedLocalVariable: 3; CommentedCode: 2; EmptyCodeBlock: 2; LogicalOrInTheWhereSectionOfQuery: 2; NumberOfParams: 1; DeprecatedFind: 1; IfConditionComplexity: 1\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Эмулятор_Clouds42MCP/Ext/Module.bsl:1051 UnusedLocalVariable (Warning)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Эмулятор_Clouds42MCP/Ext/Module.bsl:260 EmptyCodeBlock (Warning)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Эмулятор_Clouds42MCP/Ext/Module.bsl:1211 EmptyCodeBlock (Warning)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_MCP/Ext/Module.bsl:5456 UnusedLocalVariable (Warning)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_MCP/Ext/Module.bsl:5802 UnusedLocalVariable (Warning)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Эмулятор_Clouds42MCP/Ext/Module.bsl:1249 NumberOfParams (Information)"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "Загрузка в локальную CRM",
+                      "Text":  "основная конфигурация: ошибка загрузки; Buh42_CRM_Agent: загрузка 0, обновление 0; Buh42_CRM_Tests: загрузка 0, обновление 0"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "в. CheckModules и CheckConfig",
+                      "Text":  "основная: ошибок нет; Buh42_CRM_Agent: ошибок нет; Buh42_CRM_Tests: только известное (ЮТИсполнительСлужебныйКлиент); CheckConfig расширений: новых сообщений 948 (блокирующих 5), известных в измененных модулях 0\n  - Buh42_CRM_Agent ОбщийМодуль.bca_MCPВидыБаз.Модуль Возможно ошибочное свойство: \"Базы\"\n  - Buh42_CRM_Agent ОбщийМодуль.bca_MCPТранспорт.Модуль Возможно ошибочное свойство: \"VPS\"\n  - Buh42_CRM_Agent ОбщийМодуль.bca_MCPШаблоны.Модуль Возможно ошибочное свойство: \"Аккаунты\"\n  - Buh42_CRM_Agent ОбщийМодуль.bca_MCPШаблоны.Модуль Возможно ошибочный параметр: \"СправочникСсылка.Базы\"\n  - Buh42_CRM_Tests HTTPСервис.Эмулятор_Core.Модуль Возможно ошибочное свойство: \"EFSOL_ServiceToken\"\n  - Buh42_CRM_Tests HTTPСервис.Эмулятор_Core.Модуль Возможно ошибочное свойство: \"HTTP_Core\"\n  - Buh42_CRM_Tests HTTPСервис.Эмулятор_Core.Модуль Возможно ошибочное свойство: \"Аккаунты\"\n  - Buh42_CRM_Tests HTTPСервис.Эмулятор_Core.Модуль Возможно ошибочное свойство: \"Пользователи\"\n  - Buh42_CRM_Tests HTTPСервис.Эмулятор_Core.Модуль Возможно ошибочное свойство: \"РабочаяБаза\"\n  - Buh42_CRM_Tests HTTPСервис.Эмулятор_Core.Модуль Возможно ошибочное свойство: \"РазрешитьСинхронизациюСЯдром\"\n  - Buh42_CRM_Tests ОбщийМодуль.CiПодготовкаТестовойБазы.Модуль Возможно ошибочное свойство: \"АдресПубликацииТардис\"\n  - Buh42_CRM_Tests ОбщийМодуль.ВыполнениеРегламентныхЗаданий.Модуль Возможно ошибочное свойство: \"КаталогСлужебныхФайлов\"\n  - Buh42_CRM_Tests ОбщийМодуль.ВыполнениеРегламентныхЗаданий.Модуль Возможно ошибочное свойство: \"КонтактныеЛица\"\n  - Buh42_CRM_Tests ОбщийМодуль.ВыполнениеРегламентныхЗаданий.Модуль Возможно ошибочное свойство: \"ПериодОбработкиБанковскихВыписок\"\n  - Buh42_CRM_Tests ОбщийМодуль.ВыполнениеРегламентныхЗаданий.Модуль Возможно ошибочное свойство: \"ЧатБоты_ВидыГруппКонтактов\"\n  - Buh42_CRM_Tests ОбщийМодуль.ВыполнениеРегламентныхЗаданий.Модуль Возможно ошибочное свойство: \"ЧатБоты_ВидыТем\"\n  - Buh42_CRM_Tests ОбщийМодуль.ВыполнениеРегламентныхЗаданий.Модуль Возможно ошибочное свойство: \"ЧатБоты_ГруппыКонтактов\"\n  - Buh42_CRM_Tests ОбщийМодуль.ВыполнениеРегламентныхЗаданий.Модуль Возможно ошибочное свойство: \"ЧатБоты_Почта\"\n  - Buh42_CRM_Tests ОбщийМодуль.ВыполнениеРегламентныхЗаданий.Модуль Возможно ошибочное свойство: \"ЧатБоты_ТипыСообщений\"\n  - Buh42_CRM_Tests ОбщийМодуль.ВыполнениеРегламентныхЗаданий.Модуль Возможно ошибочное свойство: \"ЧатБоты_Файлы\""
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "г. Тесты YaXUnit",
+                      "Text":  "пропущены (-SkipTests)"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "д. Запрещенное в диффе",
+                      "Text":  "данные клиентов и секреты: 0; только пробелы/переводы строк: 0; смена переводов строк: 1; файлы вне src: 0; список имен баз прода не задан (prod-names.sha256)\n  - src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Юнит_ВидыКонфигурацийБаз/Ext/Module.bsl (меняются переводы строк)"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "ж. Интеграционные тесты",
+                      "Text":  "не запускались локально: модулей 545, из них обращаются к измененным объектам 76. Причина: локальная CRM - копия прода; полный набор идет только на тестовой базе, собранной из ветки, как на CI."
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "е1. Тест падает на старом коде",
+                      "Text":  "не отмечено (-FailingTest): напоминание - тест должен падать без правки"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "е2. Независимое ревью",
+                      "Text":  "не отмечено (-Review \"\u003cраунд\u003e:чисто\") - не готово"
+                  },
+                  {
+                      "Ok":  false,
+                      "Name":  "е3. Реальный стенд",
+                      "Text":  "не отмечено (-RealStand \"\u003cстенд\u003e; \u003cбазы и версии\u003e; \u003cчто вызвано\u003e; \u003cсверка с базой\u003e\") - не готово"
+                  }
+              ],
+    "Hash":  "e8c68096a1afd28a4244f2dfbf2bc8e676deace4c289df21f96178910234fbec",
+    "Base":  "49652d48"
+}
