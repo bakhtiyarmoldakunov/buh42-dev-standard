@@ -26,3 +26,4 @@
 | [mcp-isporchennye-otvety.md](mcp-isporchennye-otvety.md) | Набор испорченных ответов MCP для общих функций чтения | 12 (6 ваших, 6 Claude) | 0 (И1 слита в test; И2 в работе) |
 | [directbank-akkaunty.md](directbank-akkaunty.md) | ДиректБанк и пересылка СМС для других аккаунтов (БухБалтик) | 9 (4 ваших, 5 Claude) | 0 |
 | [google-auth-admin-akkaunta.md](google-auth-admin-akkaunta.md) | Авторизация Google администратором аккаунта | 2 (1 ваше, 1 Claude) | 0 |
+| [mcp-i6-korotkie-prichiny.md](mcp-i6-korotkie-prichiny.md) | И6: в CRM только короткая причина или бизнес-текст операции | 2 (1 ваше, 1 Claude) | 0 |
