@@ -490,7 +490,7 @@ if ($true) {
                 if ($dumped.ContainsKey($key)) { try { $txt = [IO.File]::ReadAllText($dumped[$key], [Text.Encoding]::UTF8) } catch { $txt = $null } }
                 if ($null -ne $txt) { $states += @{ N = 'выгрузка из базы'; T = $txt } } else { $idBlock += "$f`: из базы не выгружена" }
             }
-            foreach ($st in $states) { foreach ($dup in (Get-FormIdDuplicates $st.T)) { [void]$idFind.Add("  - $f ($($st.N)): $dup") }   # не $x: в скрипте $x объявлена [xml] }
+            foreach ($st in $states) { foreach ($dup in (Get-FormIdDuplicates $st.T)) { [void]$idFind.Add("  - $f ($($st.N)): $dup") } }   # $dup, не $x: в скрипте $x объявлена [xml]
         }
     }
     $idText = "измененных форм: $($forms.Count); повторов ID: $($idFind.Count)" + $(if ($idBlock.Count + $idNotes.Count) { "; " + (@($idBlock) + @($idNotes) -join '; ') } else { '' })
