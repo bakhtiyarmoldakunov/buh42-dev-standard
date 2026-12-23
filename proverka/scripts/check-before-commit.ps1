@@ -351,6 +351,25 @@ $all = @($hits) + $wsOnly + $eol + $foreign
 if ($all.Count) { $dText += "`n" + (($all | Select-Object -First 40) -join "`n") }
 Step 'д. Запрещенное в диффе' $dOk $dText
 
+# --- (д2) оформление добавленных строк .bsl (внешнее ревью !198 и !162, 21-23.12; журнал процесса): строка не длиннее
+# 120 знаков (табуляция - 4), без «ё», псевдоним запроса и имя переменной не из одной буквы, результат запроса
+# не выгружается цепочкой Выполнить().Выгрузить()/Выбрать() - сначала проверка Пустой(). Текст строк в отчет не пишется.
+$style = New-Object Collections.ArrayList
+foreach ($a in $added) {
+    if ($a[0] -notlike '*.bsl') { continue }
+    $text = $a[2].TrimEnd("`r"); $where = "  - $($a[0]):$($a[1])"
+    if ($text.Replace("`t", '    ').Length -gt 120) { [void]$style.Add("$where длиннее 120 знаков") }
+    if ($text -cmatch '[ёЁ]') { [void]$style.Add("$where буква «ё»") }
+    if ($text -match '(?i)(?<![\wА-Яа-яЁё])КАК\s+[A-Za-zА-Яа-яЁё]\d?(?=[\s,;)"]|$)') { [void]$style.Add("$where однобуквенный псевдоним в запросе") }
+    if ($text -match '^\s*[A-Za-zА-Яа-яЁё]\d?\s*=(?!=)' -or $text -match '(?i)^\s*Для\s+Каждого\s+[A-Za-zА-Яа-яЁё]\d?\s+Из\b') {
+        [void]$style.Add("$where однобуквенное имя переменной")
+    }
+    if ($text -match 'Выполнить\(\)\s*\.\s*(Выгрузить|Выбрать)\(') { [void]$style.Add("$where результат запроса без проверки Пустой()") }
+}
+$styleText = "нарушений: $($style.Count)"
+if ($style.Count) { $styleText += "`n" + (($style | Select-Object -First 40) -join "`n") }
+Step 'д2. Оформление' ($style.Count -eq 0) $styleText
+
 # --- (ж) интеграционные тесты (Тест_* кроме Тест_Юнит_*): локальная CRM - копия прода, их модули ссылаются на объекты
 # основной конфигурации, которых в ней нет, поэтому локально они не запускаются - отдельная строка, не «пройдено».
 $integ = @(Get-ChildItem (Join-Path $Worktree 'src\extensions\Buh42_CRM_Tests\CommonModules') -Filter 'Тест_*.xml' |
