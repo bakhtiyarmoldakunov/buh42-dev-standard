@@ -384,6 +384,121 @@ $styleText = "нарушений: $($style.Count)"
 if ($style.Count) { $styleText += "`n" + (($style | Select-Object -First 40) -join "`n") }
 Step 'д2. Оформление' ($style.Count -eq 0) $styleText
 
+# --- (д3) ID элементов форм (журнал процесса №124): две ветки берут один и тот же «следующий свободный» ID, git сливает
+# текст без конфликта, а платформа такую форму загружает и выгружает молча (CheckConfig ошибок не видит), в клиенте же
+# поле со спорным ID теряет значение. Проверяются три состояния каждой измененной формы: рабочая копия, пробное
+# слияние рабочей копии (вместе с незакоммиченным) с базовой веткой и форма, выгруженная обратно из локальной CRM после
+# загрузки. Элементы, реквизиты и команды - отдельные пространства номеров, повтор ищется внутри каждого.
+# Повторы с открытыми запросами, еще не влитыми в базовую ветку, шаг не видит - их закрывает правило шага 3.
+function Get-FormIdDuplicates([string]$xml) {
+    $out = @()
+    $top = [regex]::Match($xml, '(?m)^\t<(Attributes|Commands|Parameters|CommandInterface)>')
+    $items = if ($top.Success) { $xml.Substring(0, $top.Index) } else { $xml }
+    $spaces = @(
+        @{ N = 'элементы'; M = [regex]::Matches($items, '<(\w+) name="([^"]*)" id="(-?\d+)"') },
+        @{ N = 'реквизиты'; M = [regex]::Matches($xml, '(?m)^\t\t<(Attribute) name="([^"]*)" id="(-?\d+)"') },
+        @{ N = 'команды'; M = [regex]::Matches($xml, '(?m)^\t\t<(Command) name="([^"]*)" id="(-?\d+)"') })
+    foreach ($sp in $spaces) {
+        $sp.M | Group-Object { $_.Groups[3].Value } | Where-Object { $_.Count -gt 1 } | ForEach-Object {
+            $out += "$($sp.N): id $($_.Name) - " + (($_.Group | ForEach-Object { $_.Groups[2].Value }) -join ', ')
+        }
+    }
+    , $out
+}
+# Путь формы в рабочей копии -> имя для выгрузки из базы (-listFile), расширение (пусто - основная конфигурация)
+# и путь файла формы внутри выгрузки.
+$FormKinds = @{ Catalogs = 'Справочник'; Documents = 'Документ'; DataProcessors = 'Обработка'; Reports = 'Отчет';
+    InformationRegisters = 'РегистрСведений'; AccumulationRegisters = 'РегистрНакопления'; AccountingRegisters = 'РегистрБухгалтерии';
+    CalculationRegisters = 'РегистрРасчета'; ChartsOfCharacteristicTypes = 'ПланВидовХарактеристик'; ChartsOfAccounts = 'ПланСчетов';
+    ChartsOfCalculationTypes = 'ПланВидовРасчета'; SettingsStorages = 'ХранилищеНастроек'; BusinessProcesses = 'БизнесПроцесс';
+    Tasks = 'Задача'; ExchangePlans = 'ПланОбмена'; DocumentJournals = 'ЖурналДокументов'; Enums = 'Перечисление';
+    FilterCriteria = 'КритерийОтбора' }
+function Get-FormDumpName([string]$path) {
+    if ($path -match '^src/(configuration|extensions/([^/]+))/(.+)/Ext/Form\.xml$') {
+        $ext = $Matches[2]; $rel = $Matches[3]; $file = ($rel -replace '/', '\') + '\Ext\Form.xml'
+        if ($rel -match '^CommonForms/([^/]+)$') { return @{ Name = "ОбщаяФорма.$($Matches[1])"; Ext = $ext; File = $file } }
+        if ($rel -match '^(\w+)/([^/]+)/Forms/([^/]+)$' -and $FormKinds.ContainsKey($Matches[1])) {
+            return @{ Name = "$($FormKinds[$Matches[1]]).$($Matches[2]).Форма.$($Matches[3])"; Ext = $ext; File = $file }
+        }
+    }
+    $null
+}
+$forms = @($changed | Where-Object { $_ -match '^src/(configuration|extensions/[^/]+)/.+/Ext/Form\.xml$' -and (Test-Path -LiteralPath (Join-Path $Worktree $_)) })
+$idFind = New-Object Collections.ArrayList
+$idNotes = @()      # сведения, не блокируют
+$idBlock = @()      # что не проверено и потому блокирует
+# С -ReuseReport база не перезагружается: из прошлого отчета берется только выгрузка из базы (тот же хеш файлов),
+# а рабочая копия и пробное слияние проверяются заново - базовая ветка могла сдвинуться при том же хеше.
+$prevD3 = if ($reused) { @($reused.Steps | Where-Object { $_.Name -eq 'д3. ID элементов форм' })[0] } else { $null }
+$dumpFromReport = $reused -and $prevD3 -and [bool]$prevD3.Ok
+if ($reused -and -not $dumpFromReport) { $idBlock += 'выгрузка из базы не проверена в прошлом отчете: запустить без -ReuseReport' }
+if ($true) {
+    if ($forms.Count) {
+        # Пробное слияние: дерево рабочей копии (вместе с незакоммиченным) через временный индекс -> коммит без ветки
+        # -> merge-tree с базовой веткой. Код 1 - конфликт: дерево все равно есть, формы без конфликта проверяются.
+        $mergeTree = $null
+        $conflicted = @()
+        $tmpIndex = Join-Path $Work 'd3-index'
+        $oldIndex = $env:GIT_INDEX_FILE
+        try {
+            $env:GIT_INDEX_FILE = $tmpIndex
+            & git -C $Worktree read-tree HEAD 2>$null; $c1 = $LASTEXITCODE
+            & git -C $Worktree add -A 2>$null; $c2 = $LASTEXITCODE
+            $wt = & git -C $Worktree write-tree 2>$null; $c3 = $LASTEXITCODE
+        } finally { if ($null -eq $oldIndex) { Remove-Item Env:GIT_INDEX_FILE -ErrorAction SilentlyContinue } else { $env:GIT_INDEX_FILE = $oldIndex } }
+        if ($c1 -eq 0 -and $c2 -eq 0 -and $c3 -eq 0) {
+            $wc = & git -c user.name=check -c user.email=check@local -C $Worktree commit-tree (@($wt)[0]) -p HEAD -m 'd3' 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                $mt = & git -c core.quotepath=off -C $Worktree merge-tree --write-tree (@($wc)[0]) $Base 2>$null
+                $mc = $LASTEXITCODE
+                if ($mc -le 1 -and @($mt)[0] -match '^[0-9a-f]{40,64}$') {
+                    $mergeTree = @($mt)[0]
+                    # Код 1 - конфликт: строки «режим хеш стадия<TAB>путь» после хеша дерева. Форма в конфликте не
+                    # проверяется (маркеры дают ложные повторы) и блокирует; остальные формы проверяются.
+                    $conflicted = @($mt | Select-Object -Skip 1 | Where-Object { $_ -match '^\d{6} [0-9a-f]+ \d\t(.+)$' } | ForEach-Object { $Matches[1] } | Sort-Object -Unique)
+                    foreach ($cf in @($forms | Where-Object { $conflicted -contains $_ })) { $idBlock += "$cf`: форма в конфликте слияния с $Base" }
+                }
+                else { $idBlock += "пробное слияние с $Base не выполнено: код $mc" }
+            } else { $idBlock += 'пробное слияние: коммит рабочей копии не собран' }
+        } else { $idBlock += 'пробное слияние: дерево рабочей копии не собрано' }
+        $dumpDir = Join-Path $Work 'form-dump'
+        $byExt = $forms | ForEach-Object { Get-FormDumpName $_ } | Where-Object { $_ } | Group-Object { $_.Ext }
+        $dumped = @{}
+        if ($dumpFromReport) { $idNotes += "выгрузка из базы - из отчета $($reused.Report)" }
+        elseif ($loadOk) {
+            foreach ($g in $byExt) {
+                $list = Join-Path $Work "form-list-$($g.Name).txt"
+                [IO.File]::WriteAllText($list, (($g.Group | ForEach-Object { $_.Name }) -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $true))
+                $dir = Join-Path $dumpDir $(if ($g.Name) { $g.Name } else { 'main' })
+                $a = $Conn + @('/DumpConfigToFiles', "`"$dir`"", '-listFile', "`"$list`"") + $(if ($g.Name) { @('-Extension', $g.Name) } else { @() })
+                $code = Run-V8 $a (Join-Path $Work "form-dump-$($g.Name).log")
+                if ($code -eq 0) { foreach ($f in $g.Group) { $dumped["$($f.Ext)|$($f.File)"] = Join-Path $dir $f.File } }
+                else { $idBlock += "выгрузка форм из базы ($(if ($g.Name) { $g.Name } else { 'основная' })): код $code" }
+            }
+        } elseif (-not $reused) { $idBlock += 'база не загружена: формы из базы не проверены' }
+        foreach ($f in $forms) {
+            $states = @(@{ N = 'рабочая копия'; T = [IO.File]::ReadAllText((Join-Path $Worktree $f), [Text.Encoding]::UTF8) })
+            if ($mergeTree -and $conflicted -notcontains $f) {
+                $mx = & git -c core.quotepath=off -C $Worktree cat-file -p "$($mergeTree):$f" 2>$null
+                if ($LASTEXITCODE -eq 0) { $states += @{ N = "слияние с $Base"; T = ($mx -join "`n") } }
+            }
+            $d = Get-FormDumpName $f
+            if (-not $d) { $idNotes += "$f`: вид объекта не поддержан выгрузкой, проверены рабочая копия и слияние" }
+            elseif ($loadOk -and -not $dumpFromReport) {
+                $key = "$($d.Ext)|$($d.File)"
+                $txt = $null
+                if ($dumped.ContainsKey($key)) { try { $txt = [IO.File]::ReadAllText($dumped[$key], [Text.Encoding]::UTF8) } catch { $txt = $null } }
+                if ($null -ne $txt) { $states += @{ N = 'выгрузка из базы'; T = $txt } } else { $idBlock += "$f`: из базы не выгружена" }
+            }
+            foreach ($st in $states) { foreach ($x in (Get-FormIdDuplicates $st.T)) { [void]$idFind.Add("  - $f ($($st.N)): $x") } }
+        }
+    }
+    $idText = "измененных форм: $($forms.Count); повторов ID: $($idFind.Count)" + $(if ($idBlock.Count + $idNotes.Count) { "; " + (@($idBlock) + @($idNotes) -join '; ') } else { '' })
+    if ($idFind.Count) { $idText += "`n" + (($idFind | Select-Object -First 40) -join "`n") }
+    # Не проверенное состояние (слияние, выгрузка из базы) тоже не готово: проверка «на базе» - часть шага.
+    Step 'д3. ID элементов форм' ($forms.Count -eq 0 -or ($idFind.Count -eq 0 -and $idBlock.Count -eq 0)) $idText
+}
+
 # --- (ж) интеграционные тесты (Тест_* кроме Тест_Юнит_*): локальная CRM - копия прода, их модули ссылаются на объекты
 # основной конфигурации, которых в ней нет, поэтому локально они не запускаются - отдельная строка, не «пройдено».
 $integ = @(Get-ChildItem (Join-Path $Worktree 'src\extensions\Buh42_CRM_Tests\CommonModules') -Filter 'Тест_*.xml' |
