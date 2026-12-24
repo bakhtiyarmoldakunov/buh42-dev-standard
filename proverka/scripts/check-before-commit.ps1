@@ -448,7 +448,7 @@ if ($plusWarn.Count) { $plusText += "`n" + (($plusWarn | Select-Object -First 40
 Step 'д2а. «+» между значениями (предупреждение для ревью)' $true $plusText
 
 # --- (д4) версии (№138, правило пользователя 24.12): изменён src основной конфигурации или расширения - его свойство
-# «Версия» выше, чем в базовой ветке. Тестовое расширение Buh42_CRM_Tests не проверяется. Версии сравниваются
+# «Версия» выше, чем в базовой ветке. Тестовое Buh42_CRM_Tests и стороннее YAXUNIT не проверяются. Версии сравниваются
 # по числам частей (3.1.1.10 > 3.1.1.9).
 function Get-CfgVersion([string]$xml) {
     if ($xml -match '(?i)<Version>\s*([0-9][0-9.]*)\s*</Version>') { return $Matches[1] } else { return '' }
@@ -461,7 +461,7 @@ function Compare-CfgVersion([string]$a, [string]$b) {   # >0 - a выше b
     }
     return 0
 }
-$verRoots = @($changed | Where-Object { $_ -like 'src/configuration/*' -or ($_ -like 'src/extensions/*' -and $_ -notlike 'src/extensions/Buh42_CRM_Tests/*') } |
+$verRoots = @($changed | Where-Object { $_ -like 'src/configuration/*' -or ($_ -like 'src/extensions/*' -and $_ -notlike 'src/extensions/Buh42_CRM_Tests/*' -and $_ -notlike 'src/extensions/YAXUNIT/*') } |
     ForEach-Object { $s = $_.Split('/'); if ($s[1] -eq 'configuration') { 'src/configuration' } else { "src/extensions/$($s[2])" } } | Sort-Object -Unique)
 $verBad = @(); $verOk = @()
 foreach ($r in $verRoots) {
