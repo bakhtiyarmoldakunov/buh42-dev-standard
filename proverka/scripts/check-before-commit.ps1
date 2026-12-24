@@ -447,6 +447,36 @@ $plusText = "мест: $($plusWarn.Count)"
 if ($plusWarn.Count) { $plusText += "`n" + (($plusWarn | Select-Object -First 40) -join "`n") }
 Step 'д2а. «+» между значениями (предупреждение для ревью)' $true $plusText
 
+# --- (д4) версии (№138, правило пользователя 24.12): изменён src основной конфигурации или расширения - его свойство
+# «Версия» выше, чем в базовой ветке. Тестовое расширение Buh42_CRM_Tests не проверяется. Версии сравниваются
+# по числам частей (3.1.1.10 > 3.1.1.9).
+function Get-CfgVersion([string]$xml) {
+    if ($xml -match '(?i)<Version>\s*([0-9][0-9.]*)\s*</Version>') { return $Matches[1] } else { return '' }
+}
+function Compare-CfgVersion([string]$a, [string]$b) {   # >0 - a выше b
+    $x = @($a.Split('.') | ForEach-Object { [long]$_ }); $y = @($b.Split('.') | ForEach-Object { [long]$_ })
+    for ($i = 0; $i -lt [Math]::Max($x.Count, $y.Count); $i++) {
+        $p = if ($i -lt $x.Count) { $x[$i] } else { 0 }; $q = if ($i -lt $y.Count) { $y[$i] } else { 0 }
+        if ($p -ne $q) { return [Math]::Sign($p - $q) }
+    }
+    return 0
+}
+$verRoots = @($changed | Where-Object { $_ -like 'src/configuration/*' -or ($_ -like 'src/extensions/*' -and $_ -notlike 'src/extensions/Buh42_CRM_Tests/*') } |
+    ForEach-Object { $s = $_.Split('/'); if ($s[1] -eq 'configuration') { 'src/configuration' } else { "src/extensions/$($s[2])" } } | Sort-Object -Unique)
+$verBad = @(); $verOk = @()
+foreach ($r in $verRoots) {
+    $cf = "$r/Configuration.xml"; $full = Join-Path $Worktree $cf
+    if (-not (Test-Path -LiteralPath $full)) { $verBad += "  - ${r}: нет $cf"; continue }
+    $now = Get-CfgVersion ([IO.File]::ReadAllText($full))
+    $old = Get-CfgVersion ((& git -c core.quotepath=off -C $Worktree show "${Base}:$cf" 2>$null) -join "`n")
+    if (-not $now) { $verBad += "  - ${r}: версия не задана"; continue }
+    if (-not $old) { $verOk += "  - ${r}: $now (в базе нет)"; continue }
+    if ((Compare-CfgVersion $now $old) -le 0) { $verBad += "  - ${r}: версия $now не выше, чем в $Base ($old)" } else { $verOk += "  - ${r}: $old -> $now" }
+}
+$verText = "изменено: $($verRoots.Count); без поднятой версии: $($verBad.Count)"
+if ($verBad.Count + $verOk.Count) { $verText += "`n" + ((@($verBad) + $verOk) -join "`n") }
+Step 'д4. Версии конфигурации и расширений' ($verBad.Count -eq 0) $verText
+
 # --- (д3) ID элементов форм (журнал процесса №124): две ветки берут один и тот же «следующий свободный» ID, git сливает
 # текст без конфликта, а платформа такую форму загружает и выгружает молча (CheckConfig ошибок не видит), в клиенте же
 # поле со спорным ID теряет значение. Проверяются три состояния каждой измененной формы: рабочая копия, пробное
