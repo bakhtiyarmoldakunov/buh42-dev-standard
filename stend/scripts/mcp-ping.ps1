@@ -16,11 +16,14 @@ foreach ($b in $users.Keys) {
   catch { $hs = 'health ' + $(if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { $_.Exception.Message }) }
   try {
     $tl = Rpc $b '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
-    [IO.File]::WriteAllText("$Out\tools-$b-86.json", $tl, (New-Object Text.UTF8Encoding $false))
     $n = ([regex]::Matches($tl, '"name"\s*:')).Count
     $ii = Rpc $b '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_infobase_info","arguments":{}}}'
-    [IO.File]::WriteAllText("$Out\infobase-$b-86.json", $ii, (New-Object Text.UTF8Encoding $false))
-    $ver = [regex]::Match($ii, '(?i)(extension_?version|версия_?расширения|mcp_?version)\\?"\s*:\s*\\?"([^"\\]+)').Groups[2].Value
+    # Версия MCP - result.structuredContent.extension.version (проверено на 1.0.0.89 и 1.0.0.94).
+    $ver = try { "$((ConvertFrom-Json $ii).result.structuredContent.extension.version)" } catch { '' }
+    $tag = if ($ver) { $ver } else { 'bez-versii' }
+    [IO.File]::WriteAllText("$Out\tools-$b-$tag.json", $tl, (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText("$Out\infobase-$b-$tag.json", $ii, (New-Object Text.UTF8Encoding $false))
+    if (-not $ver) { $ver = 'НЕТ (в ответе нет result.structuredContent.extension.version)' }
     $err = [regex]::Match($ii, '"isError"\s*:\s*true').Success
     "${b}: $hs; tools/list ok (имён ~$n); get_infobase_info " + $(if ($err) { 'isError' } else { 'ok' }) + "; версия в ответе: $ver; байт $($ii.Length)"
   } catch { "${b}: $hs; ОШИБКА " + $(if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { '' }) + ' ' + $_.Exception.Message }
