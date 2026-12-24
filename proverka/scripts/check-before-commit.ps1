@@ -352,17 +352,36 @@ if ($all.Count) { $dText += "`n" + (($all | Select-Object -First 40) -join "`n")
 Step 'д. Запрещенное в диффе' $dOk $dText
 
 # --- (д2) оформление добавленных строк .bsl (внешнее ревью !198 и !162, 21-23.12; журнал процесса): строка не длиннее
-# 120 знаков (табуляция - 4), без «ё», псевдоним запроса и имя переменной не из одной буквы, результат запроса
+# 120 знаков (табуляция - 4), без «ё» (кроме старого текста в тесте, №134), псевдоним запроса и имя переменной не из одной буквы, результат запроса
 # не выгружается цепочкой Выполнить().Выгрузить()/Выбрать() - сначала проверка Пустой(); текст с переменной - СтрШаблон;
-# литералы не склеиваются; решение не принимается сравнением со строкой (№131).
+# литералы не склеиваются; решение не принимается сравнением со строкой (№131); запуск клиента 1С - с -Off (№136).
 # Текст строк в отчет не пишется.
 $style = New-Object Collections.ArrayList
 $plusWarn = New-Object Collections.ArrayList
+# «ё» в строке теста допустима только внутри литерала, который дословно есть в рабочем коде базовой ветки
+# (src вне Buh42_CRM_Tests): тест сверяет старый текст, менять который вне задачи нельзя (№134). Пометке не верим -
+# совпадение проверяется по $Base; литерал короче 6 знаков или «ё» вне литерала - нарушение.
+$yoBase = New-Object 'Collections.Generic.Dictionary[string,bool]'   # регистр учитывается
+function Test-YoFromBase([string]$file, [string]$text) {
+    if ($file -notlike 'src/extensions/Buh42_CRM_Tests/*') { return $false }
+    if (($text -replace '"[^"]*"', '""') -cmatch '[ёЁ]') { return $false }   # «ё» вне литерала, в том числе в комментарии
+    foreach ($m in [regex]::Matches($text, '"([^"]*)"')) {
+        $lit = $m.Groups[1].Value
+        if ($lit -cnotmatch '[ёЁ]') { continue }
+        if ($lit.Length -lt 6) { return $false }
+        if (-not $yoBase.ContainsKey($lit)) {
+            & git -c core.quotepath=off -C $Worktree grep -q -F -e $lit $Base -- 'src/' ':!src/extensions/Buh42_CRM_Tests/' 2>$null
+            $yoBase[$lit] = ($LASTEXITCODE -eq 0)
+        }
+        if (-not $yoBase[$lit]) { return $false }
+    }
+    return $true
+}
 foreach ($a in $added) {
     if ($a[0] -notlike '*.bsl') { continue }
     $text = $a[2].TrimEnd("`r"); $where = "  - $($a[0]):$($a[1])"
     if ($text.Replace("`t", '    ').Length -gt 120) { [void]$style.Add("$where длиннее 120 знаков") }
-    if ($text -cmatch '[ёЁ]') { [void]$style.Add("$where буква «ё»") }
+    if ($text -cmatch '[ёЁ]' -and -not (Test-YoFromBase $a[0] $text)) { [void]$style.Add("$where буква «ё»") }
     # Псевдоним: только КАК прописными и не в строке комментария («как в ...» в тексте - не псевдоним).
     if ($text -notmatch '^\s*//' -and $text -cmatch '(?<![\wА-Яа-яЁё])КАК\s+[A-Za-zА-Яа-яЁё]\d?(?=[\s,;)"]|$)') { [void]$style.Add("$where однобуквенный псевдоним в запросе") }
     if ($text -match '^\s*[A-Za-zА-Яа-яЁё]\d?\s*=(?!=)' -or $text -match '(?i)^\s*Для\s+Каждого\s+[A-Za-zА-Яа-яЁё]\d?\s+Из\b') {
@@ -408,6 +427,18 @@ foreach ($a in $added) {
     # Все поля в запросе (там же читался пароль): строка текста запроса «| *» или «| Таблица.*».
     if ($text -match '(\||ВЫБРАТЬ[^|]*)\s*([\wА-Яа-яЁё]+\.)?\*\s*,?\s*"?;?\s*$' -and $text -notmatch '^\s*//') { [void]$style.Add("$where выбор всех полей (*) в запросе") }
 }
+# Клиент 1С, запущенный из кода (тест сам открывает дочерний сеанс), не наследует ключ /AllowExecuteScheduledJobs -Off
+# у родителя: без ключа регламентные задания тестовой базы могут отправить настоящие письма (№136, мера по !214).
+# Новая строка с запуском клиента - файл целиком должен содержать «/AllowExecuteScheduledJobs -Off».
+$launchFiles = @($added | Where-Object { $_[0] -like '*.bsl' -and $_[2] -notmatch '^\s*//' -and
+        $_[2] -match '(?<![\wА-Яа-яЁё.])(ЗапуститьСистему|ЗапуститьПриложение|НачатьЗапускПриложения|ЗапуститьПриложениеАсинх|КомандаСистемы)\s*\(|1cv8|"\s*ENTERPRISE\b' } |
+    ForEach-Object { $_[0] } | Sort-Object -Unique)
+foreach ($f in $launchFiles) {
+    $full = Join-Path $Worktree $f
+    if ((Test-Path -LiteralPath $full) -and ([IO.File]::ReadAllText($full) -notmatch '/AllowExecuteScheduledJobs\s+-Off')) {
+        [void]$style.Add("  - $f запуск клиента 1С без «/AllowExecuteScheduledJobs -Off»")
+    }
+}
 $styleText = "нарушений: $($style.Count)"
 if ($style.Count) { $styleText += "`n" + (($style | Select-Object -First 40) -join "`n") }
 Step 'д2. Оформление' ($style.Count -eq 0) $styleText
@@ -415,6 +446,36 @@ Step 'д2. Оформление' ($style.Count -eq 0) $styleText
 $plusText = "мест: $($plusWarn.Count)"
 if ($plusWarn.Count) { $plusText += "`n" + (($plusWarn | Select-Object -First 40) -join "`n") }
 Step 'д2а. «+» между значениями (предупреждение для ревью)' $true $plusText
+
+# --- (д4) версии (№138, правило пользователя 24.12): изменён src основной конфигурации или расширения - его свойство
+# «Версия» выше, чем в базовой ветке. Тестовое Buh42_CRM_Tests и стороннее YAXUNIT не проверяются. Версии сравниваются
+# по числам частей (3.1.1.10 > 3.1.1.9).
+function Get-CfgVersion([string]$xml) {
+    if ($xml -match '(?i)<Version>\s*([0-9][0-9.]*)\s*</Version>') { return $Matches[1] } else { return '' }
+}
+function Compare-CfgVersion([string]$a, [string]$b) {   # >0 - a выше b
+    $x = @($a.Split('.') | ForEach-Object { [long]$_ }); $y = @($b.Split('.') | ForEach-Object { [long]$_ })
+    for ($i = 0; $i -lt [Math]::Max($x.Count, $y.Count); $i++) {
+        $p = if ($i -lt $x.Count) { $x[$i] } else { 0 }; $q = if ($i -lt $y.Count) { $y[$i] } else { 0 }
+        if ($p -ne $q) { return [Math]::Sign($p - $q) }
+    }
+    return 0
+}
+$verRoots = @($changed | Where-Object { $_ -like 'src/configuration/*' -or ($_ -like 'src/extensions/*' -and $_ -notlike 'src/extensions/Buh42_CRM_Tests/*' -and $_ -notlike 'src/extensions/YAXUNIT/*') } |
+    ForEach-Object { $s = $_.Split('/'); if ($s[1] -eq 'configuration') { 'src/configuration' } else { "src/extensions/$($s[2])" } } | Sort-Object -Unique)
+$verBad = @(); $verOk = @()
+foreach ($r in $verRoots) {
+    $cf = "$r/Configuration.xml"; $full = Join-Path $Worktree $cf
+    if (-not (Test-Path -LiteralPath $full)) { $verBad += "  - ${r}: нет $cf"; continue }
+    $now = Get-CfgVersion ([IO.File]::ReadAllText($full))
+    $old = Get-CfgVersion ((& git -c core.quotepath=off -C $Worktree show "${Base}:$cf" 2>$null) -join "`n")
+    if (-not $now) { $verBad += "  - ${r}: версия не задана"; continue }
+    if (-not $old) { $verOk += "  - ${r}: $now (в базе нет)"; continue }
+    if ((Compare-CfgVersion $now $old) -le 0) { $verBad += "  - ${r}: версия $now не выше, чем в $Base ($old)" } else { $verOk += "  - ${r}: $old -> $now" }
+}
+$verText = "изменено: $($verRoots.Count); без поднятой версии: $($verBad.Count)"
+if ($verBad.Count + $verOk.Count) { $verText += "`n" + ((@($verBad) + $verOk) -join "`n") }
+Step 'д4. Версии конфигурации и расширений' ($verBad.Count -eq 0) $verText
 
 # --- (д3) ID элементов форм (журнал процесса №124): две ветки берут один и тот же «следующий свободный» ID, git сливает
 # текст без конфликта, а платформа такую форму загружает и выгружает молча (CheckConfig ошибок не видит), в клиенте же
