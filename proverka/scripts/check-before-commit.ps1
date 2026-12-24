@@ -352,17 +352,36 @@ if ($all.Count) { $dText += "`n" + (($all | Select-Object -First 40) -join "`n")
 Step 'д. Запрещенное в диффе' $dOk $dText
 
 # --- (д2) оформление добавленных строк .bsl (внешнее ревью !198 и !162, 21-23.12; журнал процесса): строка не длиннее
-# 120 знаков (табуляция - 4), без «ё», псевдоним запроса и имя переменной не из одной буквы, результат запроса
+# 120 знаков (табуляция - 4), без «ё» (кроме старого текста в тесте, №134), псевдоним запроса и имя переменной не из одной буквы, результат запроса
 # не выгружается цепочкой Выполнить().Выгрузить()/Выбрать() - сначала проверка Пустой(); текст с переменной - СтрШаблон;
 # литералы не склеиваются; решение не принимается сравнением со строкой (№131).
 # Текст строк в отчет не пишется.
 $style = New-Object Collections.ArrayList
 $plusWarn = New-Object Collections.ArrayList
+# «ё» в строке теста допустима только внутри литерала, который дословно есть в рабочем коде базовой ветки
+# (src вне Buh42_CRM_Tests): тест сверяет старый текст, менять который вне задачи нельзя (№134). Пометке не верим -
+# совпадение проверяется по $Base; литерал короче 6 знаков или «ё» вне литерала - нарушение.
+$yoBase = New-Object 'Collections.Generic.Dictionary[string,bool]'   # регистр учитывается
+function Test-YoFromBase([string]$file, [string]$text) {
+    if ($file -notlike 'src/extensions/Buh42_CRM_Tests/*') { return $false }
+    if (($text -replace '"[^"]*"', '""') -cmatch '[ёЁ]') { return $false }   # «ё» вне литерала, в том числе в комментарии
+    foreach ($m in [regex]::Matches($text, '"([^"]*)"')) {
+        $lit = $m.Groups[1].Value
+        if ($lit -cnotmatch '[ёЁ]') { continue }
+        if ($lit.Length -lt 6) { return $false }
+        if (-not $yoBase.ContainsKey($lit)) {
+            & git -c core.quotepath=off -C $Worktree grep -q -F -e $lit $Base -- 'src/' ':!src/extensions/Buh42_CRM_Tests/' 2>$null
+            $yoBase[$lit] = ($LASTEXITCODE -eq 0)
+        }
+        if (-not $yoBase[$lit]) { return $false }
+    }
+    return $true
+}
 foreach ($a in $added) {
     if ($a[0] -notlike '*.bsl') { continue }
     $text = $a[2].TrimEnd("`r"); $where = "  - $($a[0]):$($a[1])"
     if ($text.Replace("`t", '    ').Length -gt 120) { [void]$style.Add("$where длиннее 120 знаков") }
-    if ($text -cmatch '[ёЁ]') { [void]$style.Add("$where буква «ё»") }
+    if ($text -cmatch '[ёЁ]' -and -not (Test-YoFromBase $a[0] $text)) { [void]$style.Add("$where буква «ё»") }
     # Псевдоним: только КАК прописными и не в строке комментария («как в ...» в тексте - не псевдоним).
     if ($text -notmatch '^\s*//' -and $text -cmatch '(?<![\wА-Яа-яЁё])КАК\s+[A-Za-zА-Яа-яЁё]\d?(?=[\s,;)"]|$)') { [void]$style.Add("$where однобуквенный псевдоним в запросе") }
     if ($text -match '^\s*[A-Za-zА-Яа-яЁё]\d?\s*=(?!=)' -or $text -match '(?i)^\s*Для\s+Каждого\s+[A-Za-zА-Яа-яЁё]\d?\s+Из\b') {
