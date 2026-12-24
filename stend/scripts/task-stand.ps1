@@ -15,6 +15,7 @@
   [string]$Apache = 'C:\Tools\apache24-x86\Apache24',
   [string]$V8Web = 'C:\Program Files (x86)\1cv8\8.5.4.1306\bin'   # wsap24.dll и webinst.exe: той же версии, что публиковала базы
 )
+. (Join-Path $PSScriptRoot 'mcp-path.ps1')   # $McpPath - путь службы MCP в публикации (№137)
 # Отдельный стенд на задачу (тред): своя копия CRM и демо-баз, публикация MCP своим Apache (32 бита) на своих портах
 # 127.0.0.1:85<стенд><номер базы>, HTTPS, по процессу на базу. Без прав администратора: Apache - обычный процесс, при
 # удалении стенда он закрывается и файлы баз освобождаются. Описание - stend/stendy-zadach.md.
@@ -187,7 +188,7 @@ function Start-Stand([int]$s) {
     $up = $false
     for ($i = 0; $i -lt 30 -and -not $up; $i++) { Start-Sleep -Milliseconds 500; $up = Test-Port $port }
     if (-not $up) { throw "s$s ${b}: Apache не открыл порт $port за 15 с; $(Get-LogTail $log)" }
-    "s${s} ${b}: https://127.0.0.1:$port/$b/hs/mcp/rpc"
+    "s${s} ${b}: https://127.0.0.1:$port/$b/$McpPath/rpc"
   }
 }
 

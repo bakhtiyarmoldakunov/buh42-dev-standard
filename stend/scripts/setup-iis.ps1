@@ -2,6 +2,7 @@
 # Запускать от имени администратора. Только localhost: HTTP 127.0.0.1:8042, HTTPS 127.0.0.1:8443 и 127.0.0.1:443
 # (транспорт MCP в CRM ходит на порт 443 сервера из размещения базы).
 # Правила брандмауэра не добавляются. Повторный запуск безопасен. Откат - rollback-iis.ps1 в этой же папке.
+. (Join-Path $PSScriptRoot 'mcp-path.ps1')   # $McpPath - путь службы MCP в публикации (№137)
 $ErrorActionPreference = 'Stop'
 $root = 'C:\Бух42\mcp-local'
 $bin = 'C:\Program Files (x86)\1cv8\8.5.4.1306\bin'
@@ -53,7 +54,7 @@ foreach ($p in $sslPort, 443) {
 & icacls $root /grant 'IUSR:(OI)(CI)M' /T /Q | Out-Null
 '4. Права на C:\Бух42\mcp-local выданы'
 
-# 5. Публикация: <база>-int, как в облаке (/<база>-int/hs/mcp/rpc). HTTP-сервисы расширений включены.
+# 5. Публикация: <база>-int, как в облаке (/<база>-int/hs/mcp42/rpc, путь - mcp-path.ps1). HTTP-сервисы расширений включены.
 foreach ($b in $bases) {
   if (-not (Test-Path "$root\$b\1Cv8.1CD")) { "5. Пропущено: нет копии базы $b"; continue }
   $dir = "C:\inetpub\wwwroot\$b-int"
@@ -73,8 +74,8 @@ iisreset /restart | Out-Null
 # 6. Проверка /health по HTTP и HTTPS (без учетных данных - ожидается 200 или 401).
 foreach ($b in $bases) {
   foreach ($u in "http://127.0.0.1:$port", "https://127.0.0.1:$sslPort", "https://127.0.0.1") {
-    try { $r = Invoke-WebRequest "$u/$b-int/hs/mcp/health" -UseBasicParsing -TimeoutSec 180; "6. $u $b health: $($r.StatusCode)" }
+    try { $r = Invoke-WebRequest "$u/$b-int/$McpPath/health" -UseBasicParsing -TimeoutSec 180; "6. $u $b health: $($r.StatusCode)" }
     catch { $resp = $_.Exception.Response; "6. $u $b health: " + $(if ($resp) { [int]$resp.StatusCode } else { $_.Exception.Message }) }
   }
 }
-'Готово. Адреса: http://127.0.0.1:8042/<bp|ut|unf|zup|ka>-int/hs/mcp/rpc и https://127.0.0.1:8443/...'
+"Готово. Адреса: http://127.0.0.1:8042/<bp|ut|unf|zup|ka>-int/$McpPath/rpc и https://127.0.0.1:8443/..."

@@ -1,5 +1,6 @@
 ﻿param([Parameter(Mandatory)][string]$Ib, [Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][int]$Slot, [Parameter(Mandatory)][string]$Map,
   [string]$CrmUser = 'claude', [string]$Log = '', [string]$McpLogin = 'mcp_local')
+. (Join-Path $PSScriptRoot 'mcp-path.ps1')   # $McpPath - путь службы MCP в публикации (№137)
 # CRM стенда задачи. 1) Изоляция копии (isolate-crm.ps1); строка с ошибкой в её выводе - отказ. 2) Для каждой базы стенда
 # своё размещение «Стенд s<N> <база> (127.0.0.1:<порт>)»: внешняя база, веб-сервер 127.0.0.1, порт Apache стенда,
 # защищённое соединение (bca_MCPТранспорт шлёт учётку MCP только по TLS), и учётная запись MCP размещения в регистре
@@ -86,7 +87,7 @@ foreach ($pair in $Map -split ',') {
     S $rec 'Размещение' ($t.String((M $place 'УникальныйИдентификатор')))   # Строка() глобального контекста через COM - только String
     S $rec 'УчетныеДанные' ($t.NewObject('ValueStorage', $st)); [void](M $rec 'Записать' @($true))
   }
-  Set-Base $b $place "Стенд задачи s${Slot}: https://127.0.0.1:$port/$b/hs/mcp/rpc"
+  Set-Base $b $place "Стенд задачи s${Slot}: https://127.0.0.1:$port/$b/$McpPath/rpc"
   Out-Log "crm: база «Локальный стенд MCP $b» -> https://127.0.0.1:$port/$b"
 }
 $dead = $null
