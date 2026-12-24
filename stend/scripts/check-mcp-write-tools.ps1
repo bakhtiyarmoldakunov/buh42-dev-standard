@@ -11,7 +11,9 @@ $files = @($ToolsJson -split ',' | ForEach-Object { $_.Trim() } | Where-Object {
 $module = Join-Path $Worktree 'src\extensions\Buh42_CRM_Agent\CommonModules\bca_MCPТранспорт\Ext\Module.bsl'
 $text = [IO.File]::ReadAllText($module, [Text.Encoding]::UTF8)
 $m = [regex]::Match($text, '(?s)Функция ИнструментыЗаписиMCP\(\)\s*Возврат СтрРазделить\((.*?)\);\s*КонецФункции')
-if (-not $m.Success) { 'не найдена функция ИнструментыЗаписиMCP в bca_MCPТранспорт'; exit 2 }
+# Функции ещё нет в рабочей копии (её вводит ветка «Счета и акты», 00059-0) - сверять нечего, это не ошибка (№141).
+if ($text -notmatch 'Функция\s+ИнструментыЗаписиMCP\s*\(') { 'функции ИнструментыЗаписиMCP в bca_MCPТранспорт нет (в этой копии нет списка инструментов записи) - сверять нечего'; exit 0 }
+if (-not $m.Success) { 'функция ИнструментыЗаписиMCP есть, но её вид не разобран (ожидается Возврат СтрРазделить(...)) - поправить скрипт'; exit 2 }
 $joined = (([regex]::Matches($m.Groups[1].Value, '"([^"]*)"') | ForEach-Object { $_.Groups[1].Value }) | Select-Object -SkipLast 1) -join ''
 $code = @($joined -split ',' | Where-Object { $_ -ne '' } | Sort-Object -Unique)
 $mcp = @()
