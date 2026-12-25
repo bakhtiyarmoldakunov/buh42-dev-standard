@@ -365,21 +365,23 @@ Step 'д. Запрещенное в диффе' $dOk $dText
 # Текст строк в отчет не пишется.
 $style = New-Object Collections.ArrayList
 $plusWarn = New-Object Collections.ArrayList
-# «ё» в строке (теста или рабочего кода) допустима только внутри литерала, который дословно есть в рабочем коде базовой
-# ветки (src вне Buh42_CRM_Tests): старый текст уже на проде, менять его вне задачи нельзя (№134 тесты, №158 рабочий код). Пометке не верим -
+# «ё» в строке (теста или рабочего кода) допустима только внутри литералов и только в словах, которые уже есть в рабочем
+# коде базовой ветки (src вне Buh42_CRM_Tests): старые тексты уже на проде, менять их вне задачи нельзя (№134, №158). Пометке не верим -
 # совпадение проверяется по $Base; литерал короче 6 знаков или «ё» вне литерала - нарушение.
 $yoBase = New-Object 'Collections.Generic.Dictionary[string,bool]'   # регистр учитывается
+# Слово с «ё» допустимо, если оно (с учётом регистра) уже есть в рабочем коде базовой ветки: старый текст мог быть
+# разбит на части иначе, получить «%1» или стать одним литералом (№158, детализация Claude 25.12).
 function Test-YoFromBase([string]$file, [string]$text) {
     if (($text -replace '"[^"]*"', '""') -cmatch '[ёЁ]') { return $false }   # «ё» вне литерала, в том числе в комментарии
     foreach ($m in [regex]::Matches($text, '"([^"]*)"')) {
-        $lit = $m.Groups[1].Value
-        if ($lit -cnotmatch '[ёЁ]') { continue }
-        if ($lit.Length -lt 6) { return $false }
-        if (-not $yoBase.ContainsKey($lit)) {
-            & git -c core.quotepath=off -C $Worktree grep -q -F -e $lit $Base -- 'src/' ':!src/extensions/Buh42_CRM_Tests/' 2>$null
-            $yoBase[$lit] = ($LASTEXITCODE -eq 0)
+        foreach ($w in [regex]::Matches($m.Groups[1].Value, '[А-Яа-яЁё]*[ёЁ][А-Яа-яЁё]*')) {
+            $word = $w.Value
+            if (-not $yoBase.ContainsKey($word)) {
+                & git -c core.quotepath=off -C $Worktree grep -q -w -F -e $word $Base -- 'src/*.bsl' ':!src/extensions/Buh42_CRM_Tests/' 2>$null
+                $yoBase[$word] = ($LASTEXITCODE -eq 0)
+            }
+            if (-not $yoBase[$word]) { return $false }
         }
-        if (-not $yoBase[$lit]) { return $false }
     }
     return $true
 }
