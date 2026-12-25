@@ -365,12 +365,11 @@ Step 'д. Запрещенное в диффе' $dOk $dText
 # Текст строк в отчет не пишется.
 $style = New-Object Collections.ArrayList
 $plusWarn = New-Object Collections.ArrayList
-# «ё» в строке теста допустима только внутри литерала, который дословно есть в рабочем коде базовой ветки
-# (src вне Buh42_CRM_Tests): тест сверяет старый текст, менять который вне задачи нельзя (№134). Пометке не верим -
+# «ё» в строке (теста или рабочего кода) допустима только внутри литерала, который дословно есть в рабочем коде базовой
+# ветки (src вне Buh42_CRM_Tests): старый текст уже на проде, менять его вне задачи нельзя (№134 тесты, №158 рабочий код). Пометке не верим -
 # совпадение проверяется по $Base; литерал короче 6 знаков или «ё» вне литерала - нарушение.
 $yoBase = New-Object 'Collections.Generic.Dictionary[string,bool]'   # регистр учитывается
 function Test-YoFromBase([string]$file, [string]$text) {
-    if ($file -notlike 'src/extensions/Buh42_CRM_Tests/*') { return $false }
     if (($text -replace '"[^"]*"', '""') -cmatch '[ёЁ]') { return $false }   # «ё» вне литерала, в том числе в комментарии
     foreach ($m in [regex]::Matches($text, '"([^"]*)"')) {
         $lit = $m.Groups[1].Value

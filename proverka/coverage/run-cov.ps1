@@ -9,6 +9,7 @@ $env:JAVA_HOME = 'C:\Program Files\1C\1CE\components\axiom-jdk-full-25.0.4+5-x86
 $env:EDT_LOCATION = 'C:\Program Files\1C\1CE\components\1c-edt-2026.2.2+21-x86_64\plugins'
 $Url = 'http://127.0.0.1:1550'
 $Work = Join-Path (Split-Path $Ib) ('run-' + (Get-Date -Format 'HHmmss')); New-Item -ItemType Directory -Force $Work | Out-Null
+if ($Out) { $od = Split-Path -Parent $Out; if ($od) { New-Item -ItemType Directory -Force $od | Out-Null } }   # без папки инструмент покрытия зависает
 if ($Out) { Remove-Item -LiteralPath $Out, "$Out.tests.txt" -Force -ErrorAction SilentlyContinue }   # старый замер не должен сойти за новый
 $mods = @(Get-ChildItem "$W\src\extensions\Buh42_CRM_Tests\CommonModules" -Filter 'Тест_Юнит_*.xml' | ForEach-Object BaseName)
 $cfg = @{ filter = @{ modules = $mods }; reportFormat = 'jUnit'; reportPath = "$Work\r.xml"; closeAfterTests = $true; showReport = $false
