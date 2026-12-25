@@ -742,10 +742,22 @@ foreach ($f in $touched.Keys) {
     }
 }
 foreach ($w in $cutWarn) { [void]$warn6.Add("$w (процедура не задета запросом, О17)") }
+$cutBad = @($cutBad | Sort-Object -Unique)
+# Ветки, начатые до запретов д7 и д8 (25.12.2026 13:30 UTC), получают их находки предупреждением (№172): дата автора самого
+# раннего коммита ветки после точки отхода от базы (переносом ветки не меняется); ветка без своих коммитов - новая.
+$RulesCutoff = [DateTimeOffset]::Parse('2026-12-25T13:30:00Z')
+$firstOwn = @(Invoke-GitText @('log', '--reverse', '--format=%aI', "$((Invoke-GitText @('merge-base', 'HEAD', $Base)) -join '')..HEAD")) | Select-Object -First 1
+# Ветка, начатая до запретов, но без своих коммитов к этому времени, - явным списком (вторая часть сбора счетов, 2а).
+$OldBranchNames = @('Bahtiyar/directbank-vidy-oshibok-sbora')
+$OldBranch = [bool]($firstOwn -and [DateTimeOffset]::Parse($firstOwn) -lt $RulesCutoff) -or $OldBranchNames -contains $branch
+if ($OldBranch) {
+    foreach ($x in $cutBad) { [void]$warn6.Add("$x (д7; ветка начата $firstOwn, до запрета - исправить в строках, которые запрос и так трогает)") }
+    foreach ($x in $d8) { [void]$warn6.Add("$x (д8; ветка начата $firstOwn, до запрета - исправить в строках, которые запрос и так трогает)") }
+    $cutBad = @(); $d8 = New-Object Collections.ArrayList
+}
 $w6Text = "предупреждений: $($warn6.Count)"
 if ($warn6.Count) { $w6Text += "`n" + (($warn6 | Select-Object -First 40) -join "`n") }
 Step 'д6. Предупреждения для ревью (не блокируют)' $true $w6Text
-$cutBad = @($cutBad | Sort-Object -Unique)
 Step 'д7. Обрезка без маски номеров' ($cutBad.Count -eq 0) $(if ($cutBad.Count) { "найдено: $($cutBad.Count) (маска номеров до обрезки или единая функция маски и обрезки; не чужой текст - комментарий «// обрезка своего текста: <почему>»)`n" + ($cutBad -join "`n") } else { 'нет' })
 Step 'д8. Журнал в тестах и история ревью в комментариях' ($d8.Count -eq 0) $(if ($d8.Count) { "найдено: $($d8.Count)`n" + (@($d8 | Select-Object -First 30) -join "`n") } else { 'нет' })
 
