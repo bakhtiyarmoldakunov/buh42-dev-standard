@@ -59,7 +59,7 @@ $script:AllFailures = @(); $script:FailureKeys = @()
 # Падение, которое есть и там (тот же модуль, тест и представление), шаг «г» называет отдельно и новым не считает; новое сверх
 # них блокирует. В yaxunit-known-failures.txt такие падения не вносить: там они скроют настоящую поломку этих тестов.
 $BaseFail = $null; $BaseFailText = ''
-function Get-FailKey($n) { $tc = $n.ParentNode; "$([string]$tc.ParentNode.name)|$([string]$tc.classname)|$([string]$tc.name)|$([string]$tc.context)" }
+function Get-FailKey($n) { $tc = $n.ParentNode; "$([string]$tc.classname)|$([string]$tc.name)|$([string]$tc.context)" }   # модуль.процедура|представление варианта|контекст
 if ($CleanBaseReport) {
     $bp = $CleanBaseReport -replace '[.]md$', '.json'
     if (-not (Test-Path -LiteralPath $bp)) { $BaseFailText = "отчёта чистой test нет: $bp" }
@@ -114,7 +114,7 @@ if ($reused) {
         $knownFail = if (Test-Path $knownFile) { @(Get-Content $knownFile -Encoding UTF8 | Where-Object { $_ }) } else { @() }
         $rk = $(if ($reused.PSObject.Properties['FailureKeys']) { @($reused.FailureKeys) } else { @() })
         $baseOnly = @($script:AllFailures | Where-Object { $nm = $_; $BaseFail -and $rk.Count -and $knownFail -notcontains $nm -and
-            -not @($rk | Where-Object { ($_ -split '\|')[2] -eq $nm -and -not $BaseFail.Contains([string]$_) }).Count })   # №163
+            -not @($rk | Where-Object { ($_ -split '\|')[1] -eq $nm -and -not $BaseFail.Contains([string]$_) }).Count })   # №163
         $newFail = @($script:AllFailures | Where-Object { $knownFail -notcontains $_ -and $baseOnly -notcontains $_ })
         $g = $Steps['г. Тесты YaXUnit']
         $keepOk = $g.Text -notmatch 'исключены измененные в ветке' -and $g.Text -match 'тестов: [1-9]'
@@ -273,7 +273,7 @@ foreach ($fr in @($FullRunDone | ForEach-Object { $_ -split ',' } | Where-Object
     if (-not $g.Ok) {
         # Прогон принимается, если каждое его падение (и «не подтверждено») есть на чистой test (№163); отчёт до №163 - по имени теста.
         if (-not $BaseFail) { [void]$frErr.Add("${jp}: шаг «г» не пройден, отчёта чистой test нет ($BaseFailText)"); continue }
-        $baseNames = @($BaseFail | ForEach-Object { ($_ -split '\|')[2] })
+        $baseNames = @($BaseFail | ForEach-Object { ($_ -split '\|')[1] })
         $extra = $(if ($j.PSObject.Properties['FailureKeys']) { @($j.FailureKeys | Where-Object { -not $BaseFail.Contains([string]$_) }) }
             else { [void]$frNotes.Add("$(Split-Path $jp -Leaf) сверен с чистой test только по имени теста (отчёт до №163)"); @($j.Failures | Where-Object { $baseNames -notcontains $_ }) })
         if (-not @($j.Failures).Count -or $extra.Count) { [void]$frErr.Add("${jp}: шаг «г» не пройден, падений сверх чистой test: $($extra.Count)$(if ($extra.Count) { ' (' + (@($extra | Select-Object -First 5) -join '; ') + ')' })"); continue }
