@@ -12,6 +12,7 @@
     [string]$Name = '',                                   # имя для отчета вместо ветки (например, шаг цепочки local/chain)
     [string]$MutationTable = '',                          # таблица порчи строк (файл): строки «| файл:строка | что заменено | какой тест упал |» и метка @<8 знаков хеша состояния>
     [string]$CoverageXml = '',                            # genericCoverage XML от run-cov.ps1, снятый на этом состоянии; проверяется coverage-check.ps1
+    [string]$SizeApproved = '',                           # согласие пользователя на запрос больше 400 строк: «где и когда сказал» (№151)
     [string]$CoverageExceptions = ''                      # исключения покрытия (шаг 4 порядка): «файл:строка - причина; ...», каждая непокрытая строка должна быть названа
 )
 # Локальная проверка рабочей копии до коммита: файлы, BSL LS, CheckModules/CheckConfig, YaXUnit, запрещенное в диффе,
@@ -480,6 +481,28 @@ foreach ($r in $verRoots) {
 $verText = "изменено: $($verRoots.Count); без поднятой версии: $($verBad.Count)"
 if ($verBad.Count + $verOk.Count) { $verText += "`n" + ((@($verBad) + $verOk) -join "`n") }
 Step 'д4. Версии конфигурации и расширений' ($verBad.Count -eq 0) $verText
+
+# --- (д5) размер запроса (№150, №151): изменённые строки .bsl рабочего кода (добавлено + удалено) от точки ветвления
+# с базой, без тестового Buh42_CRM_Tests и стороннего YAXUNIT, вместе с неотслеживаемыми файлами. Больше 400 - только
+# с отметкой -SizeApproved (где и когда пользователь согласился), иначе запрос делится на итерации.
+$sizeLimit = 400
+$mb = (& git -c core.quotepath=off -C $Worktree merge-base HEAD $Base 2>$null) -join ''
+if (-not $mb) { $mb = $Base }
+$sizeAdd = 0; $sizeDel = 0
+foreach ($l in (Invoke-GitText @('diff', '--numstat', $mb, '--', 'src/', ':!src/extensions/Buh42_CRM_Tests/', ':!src/extensions/YAXUNIT/'))) {
+    $c = $l -split "`t"
+    if ($c.Count -ge 3 -and $c[2] -like '*.bsl' -and $c[0] -match '^\d+$') { $sizeAdd += [int]$c[0]; $sizeDel += [int]$c[1] }
+}
+foreach ($f in (Invoke-GitText @('ls-files', '--others', '--exclude-standard', '--', 'src/'))) {
+    if ($f -like '*.bsl' -and $f -notlike 'src/extensions/Buh42_CRM_Tests/*' -and $f -notlike 'src/extensions/YAXUNIT/*') {
+        $sizeAdd += @([IO.File]::ReadAllLines((Join-Path $Worktree $f))).Count
+    }
+}
+$size = $sizeAdd + $sizeDel
+$sizeOk = $size -le $sizeLimit -or [bool]$SizeApproved.Trim()
+$sizeText = "строк рабочего кода: $size (+$sizeAdd/-$sizeDel) от точки ветвления $($mb.Substring(0, [Math]::Min(8, $mb.Length))), предел $sizeLimit" +
+    $(if ($size -gt $sizeLimit) { if ($SizeApproved.Trim()) { "; больше предела с согласия пользователя: $SizeApproved" } else { '; БОЛЬШЕ ПРЕДЕЛА - делить на итерации или -SizeApproved с согласием пользователя (№150)' } } else { '' })
+Step 'д5. Размер запроса' $sizeOk $sizeText
 
 # --- (д3) ID элементов форм (журнал процесса №124): две ветки берут один и тот же «следующий свободный» ID, git сливает
 # текст без конфликта, а платформа такую форму загружает и выгружает молча (CheckConfig ошибок не видит), в клиенте же
