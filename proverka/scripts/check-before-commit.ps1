@@ -665,6 +665,14 @@ foreach ($a in $added) {
             elseif ($cmt -match '№\s*\d') { [void]$warn6.Add("  - $($a[0]):$($a[1]) номер «№» в комментарии: ссылка на журнал или ревью? (№171)") }
         }
     }
+    # СтрНайти с начальной позицией-выражением (№175): позиция обязана быть 1..длина, иначе «Недопустимое значение параметра».
+    if ($a[0] -like 'src/*.bsl' -and $a[0] -notlike 'src/extensions/YAXUNIT/*' -and $a[2] -notmatch '^\s*//' -and $a[2] -match 'СтрНайти\s*\(') {
+        $rest = $a[2].Substring($a[2].IndexOf('СтрНайти')); $dep = 0; $args4 = @(''); $q = $false
+        foreach ($ch in $rest.Substring($rest.IndexOf('(') + 1).ToCharArray()) {
+            if ($ch -eq '"') { $q = -not $q } elseif (-not $q) { if ($ch -eq '(') { $dep++ } elseif ($ch -eq ')') { if ($dep -eq 0) { break }; $dep-- } elseif ($ch -eq ',' -and $dep -eq 0) { $args4 += ''; continue } }
+            $args4[-1] += $ch }
+        if ($args4.Count -ge 4 -and $args4[3] -match '[+-]') { [void]$warn6.Add("  - $($a[0]):$($a[1]) СтрНайти с позицией «$($args4[3].Trim())»: может быть 0 или больше длины? Тест, где знак последний и где его нет (№175)") }
+    }
     # Одно предложение из нескольких НСтр (№171): НСтр аргументом СтрШаблон.
     if ($a[0] -like 'src/*.bsl' -and $a[2] -match 'СтрШаблон\s*\(.*,\s*НСтр\s*\(') { [void]$warn6.Add("  - $($a[0]):$($a[1]) НСтр аргументом СтрШаблон: одно предложение собрано из нескольких НСтр? (№171)") }
     # Тест меняет данные, которые не создавал? (№170)
