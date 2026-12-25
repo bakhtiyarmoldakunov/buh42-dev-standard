@@ -511,10 +511,21 @@ function Test-YoFromBase([string]$file, [string]$text) {
     }
     return $true
 }
+$longNstr = New-Object Collections.ArrayList
 foreach ($a in $added) {
     if ($a[0] -notlike '*.bsl') { continue }
     $text = $a[2].TrimEnd("`r"); $where = "  - $($a[0]):$($a[1])"
-    if ($text.Replace("`t", '    ').Length -gt 120) { [void]$style.Add("$where длиннее 120 знаков") }
+    $wide = $text.Replace("`t", '    ')
+    if ($wide.Length -gt 120) {
+        # Исключение (№178, правило 17а): единственный литерал строки - аргумент одного НСтр, и сам вызов НСтр с отступом
+        # не помещается в 120 знаков - короче законно не написать (перенос «|» меняет текст, несколько НСтр и «+» запрещены).
+        # Если длинной строку делает код вокруг НСтр, его можно перенести - блок остаётся.
+        $nm = [regex]::Match($wide, 'НСтр\s*\(\s*"(?:[^"]|"")*"\s*\)')
+        $indent = $wide.Length - $wide.TrimStart().Length
+        $onlyNstr = $nm.Success -and ($wide.Remove($nm.Index, $nm.Length) -replace '//.*$', '') -notmatch '"'
+        if ($onlyNstr -and $indent + $nm.Length + 2 -gt 120) { [void]$longNstr.Add("$where длиннее 120 знаков: один НСтр, короче не записать (17а)") }
+        else { [void]$style.Add("$where длиннее 120 знаков$(if ($onlyNstr) { ' (НСтр помещается отдельной строкой - перенести код вокруг)' })") }
+    }
     if ($text -cmatch '[ёЁ]' -and -not (Test-YoFromBase $a[0] $text)) { [void]$style.Add("$where буква «ё»") }
     # Псевдоним: только КАК прописными и не в строке комментария («как в ...» в тексте - не псевдоним).
     if ($text -notmatch '^\s*//' -and $text -cmatch '(?<![\wА-Яа-яЁё])КАК\s+[A-Za-zА-Яа-яЁё]\d?(?=[\s,;)"]|$)') { [void]$style.Add("$where однобуквенный псевдоним в запросе") }
@@ -637,6 +648,7 @@ Step 'д5. Размер запроса' $sizeOk $sizeText
 
 # --- (д6) предупреждения для ревью (№154): не блокируют, каждое разбирает итоговое ревью.
 $warn6 = New-Object Collections.ArrayList
+foreach ($w in $longNstr) { [void]$warn6.Add($w) }
 $sizeTestAdd = 0; $sizeTestDel = 0
 foreach ($l in (Invoke-GitText @('diff', '--numstat', $mb, '--', 'src/extensions/Buh42_CRM_Tests/'))) {
     $c = $l -split "`t"; if ($c.Count -ge 3 -and $c[2] -like '*.bsl' -and $c[0] -match '^\d+$') { $sizeTestAdd += [int]$c[0]; $sizeTestDel += [int]$c[1] }
