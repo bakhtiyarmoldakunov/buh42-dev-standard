@@ -1008,10 +1008,26 @@ if ($MutationTable) {
         $rows = @($mt | Where-Object { $_ -match '^\s*\|\s*[^|\s]+\.bsl:\d+\s*\|' })
         $alive = @($rows | Where-Object { $c = @(($_.Trim().Trim('|')) -split '\|'); $last = $c[$c.Count - 1].Trim()
             $c.Count -lt 3 -or $last -match '^(|нет|-|—|–)$' -or $_ -match '(?i)выжил|прош[её]л|survived|alive|passed|не\s*(упал|упад|пада|рон|лов|сраб|замет)' })
+        # Порча, названная безвредной (эквивалентной), в экспортной функции доказывается по всем местам вызова (№182):
+        # в строке таблицы «вызовов: N», где N - число мест вызова функции в рабочем коде (скрипт считает сам).
+        $harmBad = New-Object Collections.ArrayList
+        foreach ($r in @($rows | Where-Object { $_ -match '(?i)безвредн|эквивалентн|не меняет поведени' })) {
+            if ($r -notmatch '^\s*\|\s*([^|\s]+\.bsl):(\d+)') { continue }
+            $rf = $Matches[1]; $rl = [int]$Matches[2]; $full = Join-Path $Worktree $rf
+            if (-not (Test-Path -LiteralPath $full)) { continue }
+            $mLines = [IO.File]::ReadAllLines($full); $k = [Math]::Min($rl, $mLines.Count) - 1
+            while ($k -ge 0 -and $mLines[$k] -notmatch '^\s*(Асинх\s+)?(Функция|Процедура)\s+([\wА-Яа-яЁё]+)\s*\(') { $k-- }
+            if ($k -lt 0 -or $mLines[$k] -notmatch '\)\s*Экспорт') { continue }
+            [void]($mLines[$k] -match '(Функция|Процедура)\s+([\wА-Яа-яЁё]+)'); $fnName = $Matches[2]
+            $calls = @(& git -c core.quotepath=off -C $Worktree grep -n -w -F -e $fnName -- 'src/' ':!src/extensions/Buh42_CRM_Tests/' ':!src/extensions/YAXUNIT/' 2>$null |
+                Where-Object { $_ -notmatch ':\d+:\s*//' -and $_ -notmatch "(Функция|Процедура)\s+$([regex]::Escape($fnName))\s*\(" })
+            if ($r -notmatch "(?i)вызов(ов|а)?:\s*$($calls.Count)(?!\d)") { [void]$harmBad.Add("  - ${rf}:$rl безвредная порча в ${fnName}: мест вызова $($calls.Count), в строке нужно «вызовов: $($calls.Count)» и разбор каждого") }
+        }
         $hashOk = ($mt -join "`n") -match ('@' + $StateHash.Substring(0, 8))
-        $mtOk = $hashOk -and $rows.Count -gt 0 -and $alive.Count -eq 0
+        $mtOk = $hashOk -and $rows.Count -gt 0 -and $alive.Count -eq 0 -and $harmBad.Count -eq 0
         $mtText = "файл: $MutationTable; строк порчи: $($rows.Count); выжило: $($alive.Count); метка состояния @$($StateHash.Substring(0, 8)): $(if ($hashOk) { 'есть' } else { 'НЕТ (таблица снята на другом состоянии или без метки)' })" +
-            $(if ($alive.Count) { "`n" + (($alive | Select-Object -First 20) -join "`n") } else { '' })
+            $(if ($alive.Count) { "`n" + (($alive | Select-Object -First 20) -join "`n") } else { '' }) +
+            $(if ($harmBad.Count) { "`nбезвредная порча без разбора всех мест вызова (№182):`n" + ($harmBad -join "`n") } else { '' })
     }
 }
 Step 'е4. Порча строк' $mtOk $mtText
