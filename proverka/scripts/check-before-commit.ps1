@@ -657,33 +657,57 @@ if ($MrDescription -and (Test-Path -LiteralPath $MrDescription)) {
     $ids = @($dl | Where-Object { $_ -match '(КП-\d|(?<![\wА-Яа-яЁё])К-\d|ред\.\s*\d|(?<![\wА-Яа-яЁё])п\.\s*\d|№\s*\d)' })
     if ($ids.Count) { [void]$warn6.Add("  - описание: внутренние номера в первых 40 строках ($($ids.Count) строк): читателю без постановки они непонятны") }
 } elseif ($MrDescription) { [void]$warn6.Add("  - нет файла описания $MrDescription") }
+# --- (д7) обрезка текста, уходящего в исключение или журнал, без маски номеров (№166, №168; повтор О17 в !223).
+# В каждой процедуре, которую задел дифф (старый код в ней - тоже, №156), ищется обрезка Лев/Сред/Прав(..., <число>) любой длины:
+#   - внутри строки с ВызватьИсключение, ЗаписьЖурналаРегистрации или присваиванием переменной «…Ошибк…/…Причин…»;
+#   - в переменную (Пер = Лев(...)), которая ниже попадает в такую строку;
+#   - выше вызова маски в той же процедуре.
+# Не нарушение: маска в самом выражении обрезки (Лев(ТекстБезНомеров(Т), 50)) или вызов единой функции маски и обрезки.
+# Законный случай (обрезается не чужой текст) - комментарий «// обрезка своего текста: <почему>» в строке обрезки, его видит ревью.
+# В остальных процедурах изменённых файлов то же - предупреждением д6.
+$maskRx = '(ТекстБезНомеров|ТекстОшибкиДляЖурнала)\s*\('
+$cutRx = '(?<![\wА-Яа-яЁё.])(Лев|Сред|Прав)\s*\([^;]*?,\s*\d+\s*\)'
+$sinkRx = '(?<![\wА-Яа-яЁё.])(ВызватьИсключение|ЗаписьЖурналаРегистрации)(?![\wА-Яа-яЁё])|^\s*[\wА-Яа-яЁё.]*(Ошибк|Причин)[\wА-Яа-яЁё]*\s*='   # и присваивание тексту ошибки или причине
+$cutBad = New-Object Collections.ArrayList; $cutWarn = New-Object Collections.ArrayList
+$touched = @{}
+foreach ($a in $added) {
+    if ($a[0] -notlike 'src/*.bsl' -or $a[0] -like 'src/extensions/Buh42_CRM_Tests/*' -or $a[0] -like 'src/extensions/YAXUNIT/*') { continue }
+    if (-not $touched.ContainsKey($a[0])) { $touched[$a[0]] = New-Object 'Collections.Generic.HashSet[int]' }
+    [void]$touched[$a[0]].Add([int]$a[1] - 1)
+}
+foreach ($f in $touched.Keys) {
+    $full = Join-Path $Worktree $f; if (-not (Test-Path -LiteralPath $full)) { continue }
+    $L = [IO.File]::ReadAllLines($full); $s = -1
+    for ($i = 0; $i -lt $L.Count; $i++) {
+        if ($L[$i] -match '^\s*(Асинх\s+)?(Функция|Процедура)\s') { $s = $i }
+        if ($s -ge 0 -and $L[$i] -match '^\s*Конец(Функции|Процедуры)') {
+            $hit = $false; for ($k = $s; $k -le $i; $k++) { if ($touched[$f].Contains($k)) { $hit = $true; break } }
+            $cutVars = @{}; $cutLine = -1; $found = New-Object Collections.ArrayList
+            for ($k = $s; $k -le $i; $k++) {
+                $raw = $L[$k]; $t = ($raw -replace '"[^"]*"', '""') -replace '//.*$', ''
+                if (-not $t.Trim()) { continue }
+                $own = $raw -match '//\s*обрезка своего текста:'
+                $cutHere = -not $own -and $t -match $cutRx -and $t -notmatch $maskRx
+                if ($cutHere -and $t -match $sinkRx) { [void]$found.Add("$($k + 1) обрезка прямо в исключении или записи журнала") }
+                elseif ($cutHere -and $t -match '^\s*([\wА-Яа-яЁё.]+)\s*=') { $cutVars[$Matches[1]] = $k }
+                $t = $t -replace '^\s*[\wА-Яа-яЁё.]*(Ошибк|Причин)[\wА-Яа-яЁё]*\s*=', 'ЗаписьЖурналаРегистрации ='   # приёмник для переменных ниже
+                if ($cutHere -and $cutLine -lt 0) { $cutLine = $k }
+                if ($t -match $sinkRx -and $t -notmatch $maskRx) {
+                    foreach ($v in @($cutVars.Keys)) { if ($t -match "(?<![\wА-Яа-яЁё.])$([regex]::Escape($v))(?![\wА-Яа-яЁё])") { [void]$found.Add("$($cutVars[$v] + 1) обрезка в $v, ниже (строка $($k + 1)) - в исключение или журнал без маски"); $cutVars.Remove($v) } }
+                }
+                if ($cutLine -ge 0 -and $k -gt $cutLine -and $t -match $maskRx) { [void]$found.Add("$($cutLine + 1) обрезка выше маски (строка $($k + 1))"); $cutLine = -1 }
+            }
+            foreach ($x in $found) { if ($hit) { [void]$cutBad.Add("  - ${f}:$x") } else { [void]$cutWarn.Add("  - ${f}:$x") } }
+            $s = -1
+        }
+    }
+}
+foreach ($w in $cutWarn) { [void]$warn6.Add("$w (процедура не задета запросом, О17)") }
 $w6Text = "предупреждений: $($warn6.Count)"
 if ($warn6.Count) { $w6Text += "`n" + (($warn6 | Select-Object -First 40) -join "`n") }
 Step 'д6. Предупреждения для ревью (не блокируют)' $true $w6Text
-# --- (д7) обрезка внешнего текста раньше маски номеров (№166, повтор О17 в !223): в одной процедуре Лев(..., >=100) стоит
-# выше вызова маски (ТекстБезНомеров, ТекстОшибкиДляЖурнала). Смотрятся процедуры, где дифф добавил строку с обрезкой или маской.
-# Законный случай (обрезается не чужой текст) - комментарий «// обрезка своего текста: <почему>» в строке обрезки, его видит ревью.
-$maskRx = '(ТекстБезНомеров|ТекстОшибкиДляЖурнала)\s*\('
-$cutRx = '(?<![\wА-Яа-яЁё.])Лев\s*\([^;]*,\s*(\d{3,})\s*\)'
-$cutBad = New-Object Collections.ArrayList; $fileCache = @{}
-foreach ($a in $added) {
-    if ($a[0] -notlike 'src/*.bsl' -or $a[0] -like 'src/extensions/Buh42_CRM_Tests/*' -or $a[0] -like 'src/extensions/YAXUNIT/*') { continue }
-    if ($a[2] -notmatch $maskRx -and $a[2] -notmatch $cutRx) { continue }
-    $full = Join-Path $Worktree $a[0]; if (-not (Test-Path -LiteralPath $full)) { continue }
-    if (-not $fileCache.ContainsKey($a[0])) { $fileCache[$a[0]] = [IO.File]::ReadAllLines($full) }
-    $L = $fileCache[$a[0]]; $i = [int]$a[1] - 1; if ($i -ge $L.Count) { continue }
-    $s = $i; while ($s -gt 0 -and $L[$s] -notmatch '^\s*(Функция|Процедура)\s') { $s-- }
-    $e = $i; while ($e -lt $L.Count - 1 -and $L[$e] -notmatch '^\s*Конец(Функции|Процедуры)') { $e++ }
-    $cut = $null
-    for ($k = $s; $k -le $e; $k++) {
-        $t = $L[$k] -replace '"[^"]*"', '""'
-        if ($t -match '^\s*//') { continue }
-        if ($null -eq $cut -and $t -match $cutRx -and [int]$Matches[1] -ge 100 -and $t -notmatch $maskRx -and $L[$k] -notmatch '//\s*обрезка своего текста:') { $cut = $k; continue }
-        if ($cut -ne $null -and $t -match $maskRx) { [void]$cutBad.Add("  - $($a[0]):$($cut + 1) обрезка раньше маски номеров (маска в строке $($k + 1))"); break }
-    }
-}
 $cutBad = @($cutBad | Sort-Object -Unique)
-Step 'д7. Обрезка раньше маски номеров' ($cutBad.Count -eq 0) $(if ($cutBad.Count) { "найдено: $($cutBad.Count) (маску ставить до обрезки; не чужой текст - комментарий «// обрезка своего текста: <почему>»)`n" + ($cutBad -join "`n") } else { 'нет' })
+Step 'д7. Обрезка без маски номеров' ($cutBad.Count -eq 0) $(if ($cutBad.Count) { "найдено: $($cutBad.Count) (маска номеров до обрезки или единая функция маски и обрезки; не чужой текст - комментарий «// обрезка своего текста: <почему>»)`n" + ($cutBad -join "`n") } else { 'нет' })
 
 # --- (д3) ID элементов форм (журнал процесса №124): две ветки берут один и тот же «следующий свободный» ID, git сливает
 # текст без конфликта, а платформа такую форму загружает и выгружает молча (CheckConfig ошибок не видит), в клиенте же
