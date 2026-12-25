@@ -607,7 +607,8 @@ foreach ($r in $verRoots) {
     if (-not $old) { $verOk += "  - ${r}: $now (в базе нет)"; continue }
     if ((Compare-CfgVersion $now $old) -le 0) { $verBad += "  - ${r}: версия $now не выше, чем в $Base ($old)" } else { $verOk += "  - ${r}: $old -> $now" }
 }
-$verText = "изменено: $($verRoots.Count); без поднятой версии: $($verBad.Count)"
+$verSkip = @($changed | Where-Object { $_ -like 'src/extensions/Buh42_CRM_Tests/*' -or $_ -like 'src/extensions/YAXUNIT/*' } | ForEach-Object { $_.Split('/')[2] } | Sort-Object -Unique)
+$verText = "проверено: $($verRoots.Count); без поднятой версии: $($verBad.Count)$(if ($verSkip.Count) { "; не проверяются по правилу (№140): " + ($verSkip -join ', ') })"
 if ($verBad.Count + $verOk.Count) { $verText += "`n" + ((@($verBad) + $verOk) -join "`n") }
 Step 'д4. Версии конфигурации и расширений' ($verBad.Count -eq 0) $verText
 
@@ -663,7 +664,9 @@ foreach ($a in $added) {
     if ($a[0] -like 'src/*.bsl' -and $a[0] -notlike 'src/extensions/YAXUNIT/*' -and $a[2] -match '//(.*)$') {
         $cmt = $Matches[1]; $codePart = $a[2].Substring(0, $a[2].Length - $cmt.Length - 2)
         if (($codePart -replace '"[^"]*"', '').Length -eq $codePart.Length -or $codePart -notmatch '"') {
-            if ($cmt -match '(?i)(ревью|ревьюер|круг(е|а|у)?\s+\d|долг(а|у)?\s*№|(?<![\wА-Яа-яЁё])О\d{1,2}(?![\dА-Яа-яЁё])|замечани[еяй]\s+(проверяющ|внешн))') {
+            # «О» с цифрой - номер вопроса только рядом со словом вопрос/реестр (иначе это обозначение данных: О1, О2 в тестах).
+            if ($cmt -match '(?i)(ревью|ревьюер|круг(е|а|у)?\s+\d|долг(а|у)?\s*№|замечани[еяй]\s+(проверяющ|внешн))' -or
+                ($cmt -match '(?<![\wА-Яа-яЁё])О\d{1,2}(?![\dА-Яа-яЁё])' -and $cmt -match '(?i)(вопрос|реестр)')) {
                 [void]$d8.Add("  - $($a[0]):$($a[1]) история ревью в комментарии (ревью, круг, долг, О№) - в журнал фичи, не в код") }
             elseif ($cmt -match '№\s*\d') { [void]$warn6.Add("  - $($a[0]):$($a[1]) номер «№» в комментарии: ссылка на журнал или ревью? (№171)") }
         }
