@@ -286,6 +286,20 @@ foreach ($fr in @($FullRunDone | ForEach-Object { $_ -split ',' } | Where-Object
 }
 function Get-WtBlob([string]$f) { $full = Join-Path $Worktree $f; if (Test-Path -LiteralPath $full) { (& git -C $Worktree hash-object -- $full 2>$null) -join '' } else { 'deleted' } }
 function Get-RevBlob([string]$rev, [string]$f) { $o = (& git -c core.quotepath=off -C $Worktree rev-parse "${rev}:$f" 2>$null) -join ''; if ($LASTEXITCODE -eq 0) { $o } else { 'deleted' } }
+# Код .bsl без комментариев и пустых строк (№164): «//» внутри строкового литерала (в том числе многострочного, «|») - не
+# комментарий; директивы «&» и «#Область» - код. Правка только комментария или пустых строк файл изменённым не делает.
+function Get-BslCode([string]$text) {
+    $sb = New-Object Text.StringBuilder; $inStr = $false; $i = 0; $n = $text.Length
+    while ($i -lt $n) {
+        $c = $text[$i]
+        if ($c -eq '"') { $inStr = -not $inStr; [void]$sb.Append($c); $i++; continue }
+        if (-not $inStr -and $c -eq '/' -and $i + 1 -lt $n -and $text[$i + 1] -eq '/') { while ($i -lt $n -and $text[$i] -ne "`n") { $i++ }; continue }
+        [void]$sb.Append($c); $i++
+    }
+    (@($sb.ToString() -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join "`n")
+}
+function Get-WtCode([string]$f) { $full = Join-Path $Worktree $f; if (Test-Path -LiteralPath $full) { Get-BslCode ([IO.File]::ReadAllText($full)) } else { $null } }
+function Get-RevCode([string]$rev, [string]$f) { $o = & git -c core.quotepath=off -C $Worktree show "${rev}:$f" 2>$null; if ($LASTEXITCODE -eq 0) { Get-BslCode (@($o) -join "`n") } else { $null } }
 $scopeFiles = $workChanged
 if ($TestScope -eq 'changed' -and $frCommits.Count -and -not $frErr.Count) {
     $own = $frCommits[0]
@@ -293,6 +307,9 @@ if ($TestScope -eq 'changed' -and $frCommits.Count -and -not $frErr.Count) {
         Where-Object { $_ -like 'src/*' -and $_ -notlike 'src/extensions/YAXUNIT/*' } | Sort-Object -Unique)
     $others = @(@($frCommits | Select-Object -Skip 1) + @($Base))
     $scopeFiles = @($since | Where-Object { $f = $_; $wb = Get-WtBlob $f; -not @($others | Where-Object { (Get-RevBlob $_ $f) -eq $wb }).Count })
+    # Изменён только комментарий или пустые строки - файл не изменён (№164), сравнение с каждым полным прогоном и базой.
+    $scopeFiles = @($scopeFiles | Where-Object { $f = $_; if ($f -notlike '*.bsl') { return $true }; $wc = Get-WtCode $f
+        $null -eq $wc -or -not @(@($frCommits) + @($Base) | Where-Object { $rc = Get-RevCode $_ $f; $null -ne $rc -and $rc -ceq $wc }).Count })
 }
 $scopeWork = @($scopeFiles | Where-Object { $_ -notlike 'src/extensions/Buh42_CRM_Tests/*' })
 $workObjs = @($scopeWork | Where-Object { $_ -match '/(CommonModules|Reports|InformationRegisters|Catalogs|DataProcessors)/([^/]+)/' } | ForEach-Object { $Matches[2] } | Sort-Object -Unique)
