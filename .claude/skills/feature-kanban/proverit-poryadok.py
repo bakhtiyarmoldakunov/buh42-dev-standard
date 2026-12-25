@@ -43,6 +43,7 @@ def para_from_json(p):
     return ''.join(x[0] for x in parts).strip(), lvl, parts
 
 def walk_json(doc):
+    if isinstance(doc.get('content'), dict): doc = doc['content']   # сохранённый ответ read_doc: {"content": {documentId, tabs…}}
     content = []
     def body_of(t):
         return t.get('documentTab', {}).get('body', {}).get('content', [])
@@ -89,15 +90,16 @@ def main():
     # Пункт: абзац верхнего уровня (уровень 0 или не список) с последующими вложенными. Пункт Бахтияра - есть строка «Бахтияр.».
     items, cur = [], None
     for text, lvl, parts in paras[start + 1:]:
-        is_line = clean(text).startswith('Бахтияр.') or clean(text).lstrip().startswith('[')
-        if lvl <= 0 and not is_line:
+        is_head = re.match(r'^Бахтияр\.\s*\{.*\}\s*$', clean(text)) is not None   # заголовок пункта «Бахтияр. { ссылка }»
+        is_line = not is_head and (clean(text).startswith('Бахтияр.') or clean(text).lstrip().startswith('['))
+        if is_head or (lvl <= 0 and not is_line):
             cur = {'title': clean(text)[:70], 'lines': []}; items.append(cur); continue
         if cur is None: continue
         cur['lines'].append((text, lvl, parts))
     problems = 0; seen = 0
     for it in items:
         lines = [l for l in it['lines'] if clean(l[0]).startswith('Бахтияр.') or clean(l[0]).lstrip().startswith('[')]
-        if not any(clean(l[0]).startswith('Бахтияр.') for l in lines): continue
+        if not any(clean(l[0]).startswith('Бахтияр.') for l in lines) and not it['title'].startswith('Бахтияр.'): continue
         seen += 1; print(f'== {it["title"]}')
         prev = None; prev_txt = ''; prev_chip = False
         for text, lvl, parts in lines:
