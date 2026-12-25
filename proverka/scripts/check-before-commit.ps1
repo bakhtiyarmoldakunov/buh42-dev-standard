@@ -636,6 +636,9 @@ $sizeTest = $sizeTestAdd + $sizeTestDel
 if ($size -gt 0 -and $sizeTest -gt 3 * $size) { [void]$warn6.Add("  - тестов $sizeTest строк, втрое больше кода ($size): что можно удалить, не потеряв критериев (О1)") }
 $newExports = New-Object Collections.ArrayList
 foreach ($a in $added) {
+    # Журнал регистрации в тестах выгружается только при сбое (№166): вызов в аргументах проверки выполняется и при успехе.
+    if ($a[0] -like 'src/extensions/Buh42_CRM_Tests/*.bsl' -and $a[2] -match 'ОжидаетЧто\s*\(.*ВыгрузитьЖурналРегистрации') {
+        [void]$warn6.Add("  - $($a[0]):$($a[1]) выгрузка журнала в аргументах проверки: выполняется и при успехе - только в ветке сбоя (ДиагностикаПриСбое)") }
     if ($a[0] -notlike 'src/*.bsl' -or $a[0] -like 'src/extensions/Buh42_CRM_Tests/*') { continue }
     $text = $a[2].TrimEnd("`r")
     # Обрезка чужого текста без маски номеров: маска - раньше обрезки (О17).
@@ -657,6 +660,30 @@ if ($MrDescription -and (Test-Path -LiteralPath $MrDescription)) {
 $w6Text = "предупреждений: $($warn6.Count)"
 if ($warn6.Count) { $w6Text += "`n" + (($warn6 | Select-Object -First 40) -join "`n") }
 Step 'д6. Предупреждения для ревью (не блокируют)' $true $w6Text
+# --- (д7) обрезка внешнего текста раньше маски номеров (№166, повтор О17 в !223): в одной процедуре Лев(..., >=100) стоит
+# выше вызова маски (ТекстБезНомеров, ТекстОшибкиДляЖурнала). Смотрятся процедуры, где дифф добавил строку с обрезкой или маской.
+# Законный случай (обрезается не чужой текст) - комментарий «// обрезка своего текста: <почему>» в строке обрезки, его видит ревью.
+$maskRx = '(ТекстБезНомеров|ТекстОшибкиДляЖурнала)\s*\('
+$cutRx = '(?<![\wА-Яа-яЁё.])Лев\s*\([^;]*,\s*(\d{3,})\s*\)'
+$cutBad = New-Object Collections.ArrayList; $fileCache = @{}
+foreach ($a in $added) {
+    if ($a[0] -notlike 'src/*.bsl' -or $a[0] -like 'src/extensions/Buh42_CRM_Tests/*' -or $a[0] -like 'src/extensions/YAXUNIT/*') { continue }
+    if ($a[2] -notmatch $maskRx -and $a[2] -notmatch $cutRx) { continue }
+    $full = Join-Path $Worktree $a[0]; if (-not (Test-Path -LiteralPath $full)) { continue }
+    if (-not $fileCache.ContainsKey($a[0])) { $fileCache[$a[0]] = [IO.File]::ReadAllLines($full) }
+    $L = $fileCache[$a[0]]; $i = [int]$a[1] - 1; if ($i -ge $L.Count) { continue }
+    $s = $i; while ($s -gt 0 -and $L[$s] -notmatch '^\s*(Функция|Процедура)\s') { $s-- }
+    $e = $i; while ($e -lt $L.Count - 1 -and $L[$e] -notmatch '^\s*Конец(Функции|Процедуры)') { $e++ }
+    $cut = $null
+    for ($k = $s; $k -le $e; $k++) {
+        $t = $L[$k] -replace '"[^"]*"', '""'
+        if ($t -match '^\s*//') { continue }
+        if ($null -eq $cut -and $t -match $cutRx -and [int]$Matches[1] -ge 100 -and $t -notmatch $maskRx -and $L[$k] -notmatch '//\s*обрезка своего текста:') { $cut = $k; continue }
+        if ($cut -ne $null -and $t -match $maskRx) { [void]$cutBad.Add("  - $($a[0]):$($cut + 1) обрезка раньше маски номеров (маска в строке $($k + 1))"); break }
+    }
+}
+$cutBad = @($cutBad | Sort-Object -Unique)
+Step 'д7. Обрезка раньше маски номеров' ($cutBad.Count -eq 0) $(if ($cutBad.Count) { "найдено: $($cutBad.Count) (маску ставить до обрезки; не чужой текст - комментарий «// обрезка своего текста: <почему>»)`n" + ($cutBad -join "`n") } else { 'нет' })
 
 # --- (д3) ID элементов форм (журнал процесса №124): две ветки берут один и тот же «следующий свободный» ID, git сливает
 # текст без конфликта, а платформа такую форму загружает и выгружает молча (CheckConfig ошибок не видит), в клиенте же
