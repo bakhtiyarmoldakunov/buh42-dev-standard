@@ -17,6 +17,7 @@
     [string]$CoverageXml = '',                            # genericCoverage XML от run-cov.ps1, снятый на этом состоянии; проверяется coverage-check.ps1
     [string]$SizeApproved = '',
     [string]$SizeBase = '',
+    [string]$CleanBaseReport = $env:BUH42_CLEAN_BASE_REPORT, # отчёт (.json) полного прогона чистой test: её падения не новые (№163)
     [string]$MrDescription = '',                          # файл описания запроса - для предупреждения о внутренних номерах (№154)                               # база только для шага д5 (ветка поверх неслитого запроса - его ветка); пусто - $Base                           # согласие пользователя на запрос больше 400 строк: «где и когда сказал» (№151)
     [string]$CoverageExceptions = ''                      # исключения покрытия (шаг 4 порядка): «файл:строка - причина; ...», каждая непокрытая строка должна быть названа
 )
@@ -53,7 +54,30 @@ function Run-V8([string[]]$a, [string]$log, [int]$timeoutSec = 1800) {
     return $p.ExitCode
 }
 $Steps = [ordered]@{}
-$script:AllFailures = @()
+$script:AllFailures = @(); $script:FailureKeys = @()
+# -CleanBaseReport (№163): отчёт полного прогона чистой test (-TestScope unit на коммите test без правок, снят этим скриптом).
+# Падение, которое есть и там (тот же модуль, тест и представление), шаг «г» называет отдельно и новым не считает; новое сверх
+# них блокирует. В yaxunit-known-failures.txt такие падения не вносить: там они скроют настоящую поломку этих тестов.
+$BaseFail = $null; $BaseFailText = ''
+function Get-FailKey($n) { $tc = $n.ParentNode; "$([string]$tc.ParentNode.name)|$([string]$tc.classname)|$([string]$tc.name)|$([string]$tc.context)" }
+if ($CleanBaseReport) {
+    $bp = $CleanBaseReport -replace '[.]md$', '.json'
+    if (-not (Test-Path -LiteralPath $bp)) { $BaseFailText = "отчёта чистой test нет: $bp" }
+    else {
+        $bj = Get-Content -LiteralPath $bp -Raw -Encoding UTF8 | ConvertFrom-Json
+        $ba = @($bj.Steps | Where-Object { $_.Name -eq 'а. Файлы' })[0]; $bg = @($bj.Steps | Where-Object { $_.Name -eq 'г. Тесты YaXUnit' })[0]
+        $bc = $(if ($bj.PSObject.Properties['Commit']) { [string]$bj.Commit } else { '' })
+        if (-not $bg -or $bg.Text -notmatch '^область: unit' -or $bg.Text -notmatch 'тестов: [1-9]') { $BaseFailText = "$bp - не полный прогон unit" }
+        elseif (-not $ba -or $ba.Text -notmatch '^изменено файлов: 0') { $BaseFailText = "$bp - прогон не на чистой test (в копии были правки)" }
+        elseif (-not $bj.PSObject.Properties['FailureKeys'] -or -not $bc) { $BaseFailText = "$bp - снят скриптом до №163 (нет FailureKeys или Commit), снимите заново" }
+        else {
+            & git -C $Worktree merge-base --is-ancestor $bc $Base 2>$null
+            if ($LASTEXITCODE -ne 0) { $BaseFailText = "$bp - коммит $bc не из $Base" }
+            else { $BaseFail = New-Object 'Collections.Generic.HashSet[string]'; foreach ($k in @($bj.FailureKeys)) { [void]$BaseFail.Add([string]$k) }
+                $BaseFailText = "чистая test $($bc.Substring(0, 8)) ($(Split-Path $bp -Leaf)), падений там: $($BaseFail.Count)" }
+        }
+    }
+}
 # NotRun - «не запускался локально» (не «упал»): итог не блокирует, только для шага «ж» (№51, №147); любой другой шаг
 # с NotRun и любой упавший шаг итог «готово» не дают.
 function Step([string]$name, [bool]$ok, [string]$text, [switch]$NotRun) { $Steps[$name] = [pscustomobject]@{ Ok = $ok; Text = $text; NotRun = [bool]$NotRun } }
@@ -88,12 +112,16 @@ if ($reused) {
         $script:AllFailures = @($reused.Failures)
         $knownFile = Join-Path $Tools 'yaxunit-known-failures.txt'
         $knownFail = if (Test-Path $knownFile) { @(Get-Content $knownFile -Encoding UTF8 | Where-Object { $_ }) } else { @() }
-        $newFail = @($script:AllFailures | Where-Object { $knownFail -notcontains $_ })
+        $rk = $(if ($reused.PSObject.Properties['FailureKeys']) { @($reused.FailureKeys) } else { @() })
+        $baseOnly = @($script:AllFailures | Where-Object { $nm = $_; $BaseFail -and $rk.Count -and $knownFail -notcontains $nm -and
+            -not @($rk | Where-Object { ($_ -split '\|')[2] -eq $nm -and -not $BaseFail.Contains([string]$_) }).Count })   # №163
+        $newFail = @($script:AllFailures | Where-Object { $knownFail -notcontains $_ -and $baseOnly -notcontains $_ })
         $g = $Steps['г. Тесты YaXUnit']
         $keepOk = $g.Text -notmatch 'исключены измененные в ветке' -and $g.Text -match 'тестов: [1-9]'
-        $unconf = @($script:AllFailures | Where-Object { $knownFail -contains $_ })
+        $unconf = @($script:AllFailures | Where-Object { $knownFail -contains $_ }); $script:FailureKeys = $rk
         Step 'г. Тесты YaXUnit' ($keepOk -and $newFail.Count -eq 0) ($g.Text + "`nпересчет по известным отказам среды: новых $($newFail.Count); не подтверждено (ждут базового прогона на test): $($unconf.Count)" +
             $(if ($unconf.Count) { "`n  не подтверждено: " + ($unconf -join '; ') } else { '' }) +
+            $(if ($baseOnly.Count) { "`n  падают и на чистой test ($BaseFailText): " + ($baseOnly -join '; ') } else { '' }) +
             $(if ($newFail.Count) { "`n" + (($newFail | Select-Object -First 30 | ForEach-Object { "  - $_" }) -join "`n") } else { '' }))
     }
 } else {
@@ -233,7 +261,7 @@ $workChanged = @($changed | Where-Object { $_ -like 'src/*' -and $_ -notlike 'sr
 # -FullRunDone (№162): отметка проверяется по отчёту - шаг «г» пройден в области unit, известен коммит прогона. Считаются
 # только правки после прогона этой ветки; файл, совпадающий с версией в коммите другого полного прогона или в $Base
 # (влитые правки соседнего запроса и test), прогоном уже покрыт.
-$frErr = New-Object Collections.ArrayList; $frCommits = New-Object Collections.ArrayList
+$frErr = New-Object Collections.ArrayList; $frNotes = New-Object Collections.ArrayList; $frCommits = New-Object Collections.ArrayList
 foreach ($fr in @($FullRunDone | ForEach-Object { $_ -split ',' } | Where-Object { $_ -and $_.Trim() })) {   # -File передаёт список одной строкой
     $path = $fr.Trim(); $cm = ''
     if ($path -match '^(.*)@([0-9a-fA-F]{7,40})$') { $path = $Matches[1]; $cm = $Matches[2] }
@@ -241,7 +269,15 @@ foreach ($fr in @($FullRunDone | ForEach-Object { $_ -split ',' } | Where-Object
     if (-not (Test-Path -LiteralPath $jp)) { [void]$frErr.Add("нет отчёта $jp"); continue }
     $j = Get-Content -LiteralPath $jp -Raw -Encoding UTF8 | ConvertFrom-Json
     $g = @($j.Steps | Where-Object { $_.Name -eq 'г. Тесты YaXUnit' })[0]
-    if (-not $g -or -not $g.Ok -or $g.Text -notmatch '^область: unit') { [void]$frErr.Add("${jp}: шаг «г» не пройден в области unit"); continue }
+    if (-not $g -or $g.Text -notmatch '^область: unit' -or $g.Text -notmatch 'тестов: [1-9]' -or $g.Text -match 'исключены измененные в ветке') { [void]$frErr.Add("${jp}: шаг «г» не в области unit или исключены свои модули"); continue }
+    if (-not $g.Ok) {
+        # Прогон принимается, если каждое его падение (и «не подтверждено») есть на чистой test (№163); отчёт до №163 - по имени теста.
+        if (-not $BaseFail) { [void]$frErr.Add("${jp}: шаг «г» не пройден, отчёта чистой test нет ($BaseFailText)"); continue }
+        $baseNames = @($BaseFail | ForEach-Object { ($_ -split '\|')[2] })
+        $extra = $(if ($j.PSObject.Properties['FailureKeys']) { @($j.FailureKeys | Where-Object { -not $BaseFail.Contains([string]$_) }) }
+            else { [void]$frNotes.Add("$(Split-Path $jp -Leaf) сверен с чистой test только по имени теста (отчёт до №163)"); @($j.Failures | Where-Object { $baseNames -notcontains $_ }) })
+        if (-not @($j.Failures).Count -or $extra.Count) { [void]$frErr.Add("${jp}: шаг «г» не пройден, падений сверх чистой test: $($extra.Count)$(if ($extra.Count) { ' (' + (@($extra | Select-Object -First 5) -join '; ') + ')' })"); continue }
+    }
     if (-not $cm -and $j.PSObject.Properties['Commit']) { $cm = [string]$j.Commit }
     if (-not $cm) { [void]$frErr.Add("${jp}: в отчёте нет коммита - укажите «путь@коммит»"); continue }
     & git -C $Worktree cat-file -e "$cm^{commit}" 2>$null
@@ -268,7 +304,7 @@ foreach ($o in $workObjs) {
     if ($users.Count) { [void]$sharedObjs.Add("$o (вызывают вне запроса: $($users.Count))") }
 }
 $sharedText = $(if ($sharedObjs.Count) { "задет общий код: " + ($sharedObjs -join ', ') } else { 'общий код не задет' }) +
-    $(if ($TestScope -eq 'changed' -and $frCommits.Count) { "; файлов после полного прогона $($frCommits[0].Substring(0, [Math]::Min(8, $frCommits[0].Length))), не покрытых другими прогонами и test: $($scopeFiles.Count)" } else { '' })
+    $(if ($TestScope -eq 'changed' -and $frCommits.Count) { "; файлов после полного прогона $($frCommits[0].Substring(0, [Math]::Min(8, $frCommits[0].Length))), не покрытых другими прогонами и test: $($scopeFiles.Count)$(if ($frNotes.Count) { '; ' + ($frNotes -join '; ') })" } else { '' })
 if ($SkipTests) { Step 'г. Тесты YaXUnit' $false 'пропущены (-SkipTests)' }
 elseif ($TestScope -eq 'changed' -and ($sharedObjs.Count -or -not $frCommits.Count -or $frErr.Count)) {
     Step 'г. Тесты YaXUnit' $false ("область changed не допускается: " + $(if ($frErr.Count) { 'отметка полного прогона не подтверждена: ' + ($frErr -join '; ') } elseif (-not $frCommits.Count) { 'нет -FullRunDone (отчёт полного прогона этой ветки)' } else { $sharedText + ' - нужен полный прогон -TestScope unit' }) + " (№160)")
@@ -318,12 +354,18 @@ else {
         $failed = @($x.SelectNodes("//*[local-name()='failure' or local-name()='error']") | ForEach-Object { [string]$_.ParentNode.name } | Sort-Object -Unique)
         $knownFile = Join-Path $Tools 'yaxunit-known-failures.txt'
         $knownFail = if (Test-Path $knownFile) { @(Get-Content $knownFile -Encoding UTF8 | Where-Object { $_ }) } else { @() }
-        $newFail = @($failed | Where-Object { $knownFail -notcontains $_ })
+        $fnodes = @($x.SelectNodes("//*[local-name()='failure' or local-name()='error']"))
+        $script:FailureKeys = @($fnodes | ForEach-Object { Get-FailKey $_ } | Sort-Object -Unique)
+        # Падения, которые есть и на чистой test (№163): тест засчитан, если все его падения там есть.
+        $baseOnly = @($failed | Where-Object { $nm = $_; $BaseFail -and $knownFail -notcontains $nm -and
+            -not @($fnodes | Where-Object { [string]$_.ParentNode.name -eq $nm -and -not $BaseFail.Contains((Get-FailKey $_)) }).Count })
+        $newFail = @($failed | Where-Object { $knownFail -notcontains $_ -and $baseOnly -notcontains $_ })
         $script:AllFailures = $failed
         $fl = $newFail.Count
         $names = $newFail | Select-Object -First 30 | ForEach-Object { "  - $_" }
         Step 'г. Тесты YaXUnit' ($t -gt 0 -and $fl -eq 0 -and $exclChanged.Count -eq 0) ("область: $TestScope$(if ($TestScope -eq 'changed') { " (полный прогон: $($FullRunDone -join ', '); $sharedText; модули: $($mods -join ', '))" } else { "; $sharedText" }); модулей в прогоне: $($mods.Count), тестов: $t, упало новых: $fl, не подтверждено (падают в локальной копии прода во всех ветках, ждут базового прогона на test): $($failed.Count - $fl)" +
-            $(if ($failed.Count - $fl) { "`n  не подтверждено: " + ((@($failed | Where-Object { $knownFail -contains $_ })) -join '; ') } else { '' }) +
+            $(if (@($failed | Where-Object { $knownFail -contains $_ }).Count) { "`n  не подтверждено: " + ((@($failed | Where-Object { $knownFail -contains $_ })) -join '; ') } else { '' }) +
+            $(if ($baseOnly.Count) { "`n  падают и на чистой test ($BaseFailText): " + ($baseOnly -join '; ') } elseif ($CleanBaseReport -and -not $BaseFail) { "`n  чистая test не учтена: $BaseFailText" } else { '' }) +
             $exclText + $(if ($exclChanged.Count) { "`nисключены измененные в ветке: " + ($exclChanged -join ', ') } else { '' }) +
             $(if ($fl) { "`n" + ($names -join "`n") } else { '' }))
     } else { Step 'г. Тесты YaXUnit' $false ('отчета YaXUnit нет (тесты не запустились или не завершились)' + $exclText) }
@@ -791,7 +833,7 @@ foreach ($k in $Steps.Keys) { $md += "## $k"; $md += ''; $md += $Steps[$k].Text;
 # Шаги в JSON - для -ReuseReport (тот же хеш - шаги а-д не повторяются).
 $stepsJson = @($Steps.Keys | ForEach-Object { @{ Name = $_; Ok = $Steps[$_].Ok; NotRun = $Steps[$_].NotRun; Text = $Steps[$_].Text } })
 [IO.File]::WriteAllText(($file -replace '[.]md$', '.json'), (@{ Hash = $StateHash; Base = $Base; Commit = ((& git -C $Worktree rev-parse HEAD 2>$null) -join ''); Report = (Split-Path $file -Leaf); Steps = $stepsJson
-    Failures = @($script:AllFailures) } | ConvertTo-Json -Depth 5), $Utf8)
+    Failures = @($script:AllFailures); FailureKeys = @($script:FailureKeys) } | ConvertTo-Json -Depth 5), $Utf8)
 if ($KeepWork) { "work=$Work" } else { Remove-Item -Recurse -Force -LiteralPath $Work -ErrorAction SilentlyContinue }
 "report=$file"
 "hash=$StateHash"
