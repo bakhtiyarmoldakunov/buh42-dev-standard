@@ -7,8 +7,9 @@
     [string]$MainLoadScript = '',                         # скрипт, приводящий основную конфигурацию локальной CRM к ветке
     [switch]$SkipTests,
     [ValidateSet('all', 'unit', 'changed')][string]$TestScope = 'unit', # all - все Тест_*; unit - Тест_Юнит_*; changed - свои и вызывающие изменённое (№160)
-    [string]$FullRunDone = '',
-    [string[]]$DispatcherModules = @('СервисныеОперации'), # вызов только из них общим кодом не считается (диспетчер операций, №160); имя сверить с CRM                            # для -TestScope changed: отчёт или хеш прошлого полного прогона этой ветки (№160)
+    [string[]]$FullRunDone = @(),                         # для -TestScope changed: отчёты (.json/.md) полных прогонов (unit, «г» пройден): первый - этой ветки,
+                                                          # следующие - запросов, чьи правки влиты сюда; у старого отчёта без Commit - «путь@коммит» (№162)
+    [string[]]$DispatcherModules = @('СервисныеОперации'), # вызов только из них общим кодом не считается (диспетчер операций, №160); имя сверить с CRM
     [switch]$KeepWork,                                    # не удалять рабочий каталог (логи 1С, отчеты анализатора)
     [switch]$ReuseReport,                                 # шаги а-д - из последнего отчета ветки с тем же хешем; заново - только отметки е
     [string]$Name = '',                                   # имя для отчета вместо ветки (например, шаг цепочки local/chain)
@@ -229,7 +230,36 @@ Step 'в. CheckModules и CheckConfig' ($cmOk -and $ccBlock.Count -eq 0) (($cm -
 # обращается рабочий код вне изменённых файлов запроса (кроме диспетчера операций -DispatcherModules). Задет - после первой
 # отправки нужен полный прогон (-TestScope unit, как у первого полного прогона).
 $workChanged = @($changed | Where-Object { $_ -like 'src/*' -and $_ -notlike 'src/extensions/Buh42_CRM_Tests/*' -and $_ -notlike 'src/extensions/YAXUNIT/*' })
-$workObjs = @($workChanged | Where-Object { $_ -match '/(CommonModules|Reports|InformationRegisters|Catalogs|DataProcessors)/([^/]+)/' } | ForEach-Object { $Matches[2] } | Sort-Object -Unique)
+# -FullRunDone (№162): отметка проверяется по отчёту - шаг «г» пройден в области unit, известен коммит прогона. Считаются
+# только правки после прогона этой ветки; файл, совпадающий с версией в коммите другого полного прогона или в $Base
+# (влитые правки соседнего запроса и test), прогоном уже покрыт.
+$frErr = New-Object Collections.ArrayList; $frCommits = New-Object Collections.ArrayList
+foreach ($fr in @($FullRunDone | ForEach-Object { $_ -split ',' } | Where-Object { $_ -and $_.Trim() })) {   # -File передаёт список одной строкой
+    $path = $fr.Trim(); $cm = ''
+    if ($path -match '^(.*)@([0-9a-fA-F]{7,40})$') { $path = $Matches[1]; $cm = $Matches[2] }
+    $jp = $path -replace '[.]md$', '.json'
+    if (-not (Test-Path -LiteralPath $jp)) { [void]$frErr.Add("нет отчёта $jp"); continue }
+    $j = Get-Content -LiteralPath $jp -Raw -Encoding UTF8 | ConvertFrom-Json
+    $g = @($j.Steps | Where-Object { $_.Name -eq 'г. Тесты YaXUnit' })[0]
+    if (-not $g -or -not $g.Ok -or $g.Text -notmatch '^область: unit') { [void]$frErr.Add("${jp}: шаг «г» не пройден в области unit"); continue }
+    if (-not $cm -and $j.PSObject.Properties['Commit']) { $cm = [string]$j.Commit }
+    if (-not $cm) { [void]$frErr.Add("${jp}: в отчёте нет коммита - укажите «путь@коммит»"); continue }
+    & git -C $Worktree cat-file -e "$cm^{commit}" 2>$null
+    if ($LASTEXITCODE -ne 0) { [void]$frErr.Add("${jp}: коммита $cm нет в рабочей копии"); continue }
+    [void]$frCommits.Add($cm)
+}
+function Get-WtBlob([string]$f) { $full = Join-Path $Worktree $f; if (Test-Path -LiteralPath $full) { (& git -C $Worktree hash-object -- $full 2>$null) -join '' } else { 'deleted' } }
+function Get-RevBlob([string]$rev, [string]$f) { $o = (& git -c core.quotepath=off -C $Worktree rev-parse "${rev}:$f" 2>$null) -join ''; if ($LASTEXITCODE -eq 0) { $o } else { 'deleted' } }
+$scopeFiles = $workChanged
+if ($TestScope -eq 'changed' -and $frCommits.Count -and -not $frErr.Count) {
+    $own = $frCommits[0]
+    $since = @(@(Invoke-GitText @('diff', '--name-only', $own)) + @(Invoke-GitText @('ls-files', '--others', '--exclude-standard')) |
+        Where-Object { $_ -like 'src/*' -and $_ -notlike 'src/extensions/YAXUNIT/*' } | Sort-Object -Unique)
+    $others = @(@($frCommits | Select-Object -Skip 1) + @($Base))
+    $scopeFiles = @($since | Where-Object { $f = $_; $wb = Get-WtBlob $f; -not @($others | Where-Object { (Get-RevBlob $_ $f) -eq $wb }).Count })
+}
+$scopeWork = @($scopeFiles | Where-Object { $_ -notlike 'src/extensions/Buh42_CRM_Tests/*' })
+$workObjs = @($scopeWork | Where-Object { $_ -match '/(CommonModules|Reports|InformationRegisters|Catalogs|DataProcessors)/([^/]+)/' } | ForEach-Object { $Matches[2] } | Sort-Object -Unique)
 $sharedObjs = New-Object Collections.ArrayList
 foreach ($o in $workObjs) {
     $users = @(& git -c core.quotepath=off -C $Worktree grep -l -F -e "$o." -- 'src/' ':!src/extensions/Buh42_CRM_Tests/' ':!src/extensions/YAXUNIT/' 2>$null |
@@ -237,10 +267,11 @@ foreach ($o in $workObjs) {
         Where-Object { $u = $_; -not @($DispatcherModules | Where-Object { $u -match "/CommonModules/$([regex]::Escape($_))/" }).Count })
     if ($users.Count) { [void]$sharedObjs.Add("$o (вызывают вне запроса: $($users.Count))") }
 }
-$sharedText = if ($sharedObjs.Count) { "задет общий код: " + ($sharedObjs -join ', ') } else { 'общий код не задет' }
+$sharedText = $(if ($sharedObjs.Count) { "задет общий код: " + ($sharedObjs -join ', ') } else { 'общий код не задет' }) +
+    $(if ($TestScope -eq 'changed' -and $frCommits.Count) { "; файлов после полного прогона $($frCommits[0].Substring(0, [Math]::Min(8, $frCommits[0].Length))), не покрытых другими прогонами и test: $($scopeFiles.Count)" } else { '' })
 if ($SkipTests) { Step 'г. Тесты YaXUnit' $false 'пропущены (-SkipTests)' }
-elseif ($TestScope -eq 'changed' -and ($sharedObjs.Count -or -not $FullRunDone.Trim())) {
-    Step 'г. Тесты YaXUnit' $false ("область changed не допускается: " + $(if (-not $FullRunDone.Trim()) { 'нет -FullRunDone (полный прогон этой ветки ещё не отмечен)' } else { $sharedText + ' - нужен полный прогон -TestScope unit' }) + " (№160)")
+elseif ($TestScope -eq 'changed' -and ($sharedObjs.Count -or -not $frCommits.Count -or $frErr.Count)) {
+    Step 'г. Тесты YaXUnit' $false ("область changed не допускается: " + $(if ($frErr.Count) { 'отметка полного прогона не подтверждена: ' + ($frErr -join '; ') } elseif (-not $frCommits.Count) { 'нет -FullRunDone (отчёт полного прогона этой ветки)' } else { $sharedText + ' - нужен полный прогон -TestScope unit' }) + " (№160)")
 }
 else {
     $mask = if ($TestScope -eq 'unit') { 'Тест_Юнит_*.xml' } else { 'Тест_*.xml' }
@@ -249,7 +280,7 @@ else {
     if ($TestScope -eq 'changed') {
         # Свои тесты (изменённые модули тестов) и тесты мест, которые обращаются к изменённым объектам рабочего кода.
         $keep = @($mods | Where-Object { $m = $_; $mf = Join-Path $Worktree "src\extensions\Buh42_CRM_Tests\CommonModules\$m\Ext\Module.bsl"
-            ($changed -match "Buh42_CRM_Tests/CommonModules/$([regex]::Escape($m))/").Count -gt 0 -or
+            (@($scopeFiles) -match "Buh42_CRM_Tests/CommonModules/$([regex]::Escape($m))/").Count -gt 0 -or
             ((Test-Path -LiteralPath $mf) -and @($workObjs | Where-Object { Select-String -LiteralPath $mf -SimpleMatch -Quiet -Pattern ($_ + '.') }).Count -gt 0) })
         $mods.Clear(); foreach ($k in $keep) { [void]$mods.Add($k) }
     }
@@ -291,7 +322,7 @@ else {
         $script:AllFailures = $failed
         $fl = $newFail.Count
         $names = $newFail | Select-Object -First 30 | ForEach-Object { "  - $_" }
-        Step 'г. Тесты YaXUnit' ($t -gt 0 -and $fl -eq 0 -and $exclChanged.Count -eq 0) ("область: $TestScope$(if ($TestScope -eq 'changed') { " (полный прогон: $FullRunDone; $sharedText; модули: $($mods -join ', '))" } else { "; $sharedText" }); модулей в прогоне: $($mods.Count), тестов: $t, упало новых: $fl, не подтверждено (падают в локальной копии прода во всех ветках, ждут базового прогона на test): $($failed.Count - $fl)" +
+        Step 'г. Тесты YaXUnit' ($t -gt 0 -and $fl -eq 0 -and $exclChanged.Count -eq 0) ("область: $TestScope$(if ($TestScope -eq 'changed') { " (полный прогон: $($FullRunDone -join ', '); $sharedText; модули: $($mods -join ', '))" } else { "; $sharedText" }); модулей в прогоне: $($mods.Count), тестов: $t, упало новых: $fl, не подтверждено (падают в локальной копии прода во всех ветках, ждут базового прогона на test): $($failed.Count - $fl)" +
             $(if ($failed.Count - $fl) { "`n  не подтверждено: " + ((@($failed | Where-Object { $knownFail -contains $_ })) -join '; ') } else { '' }) +
             $exclText + $(if ($exclChanged.Count) { "`nисключены измененные в ветке: " + ($exclChanged -join ', ') } else { '' }) +
             $(if ($fl) { "`n" + ($names -join "`n") } else { '' }))
@@ -759,7 +790,7 @@ foreach ($k in $Steps.Keys) { $md += "## $k"; $md += ''; $md += $Steps[$k].Text;
 [IO.File]::WriteAllLines($file, $md, $Utf8)
 # Шаги в JSON - для -ReuseReport (тот же хеш - шаги а-д не повторяются).
 $stepsJson = @($Steps.Keys | ForEach-Object { @{ Name = $_; Ok = $Steps[$_].Ok; NotRun = $Steps[$_].NotRun; Text = $Steps[$_].Text } })
-[IO.File]::WriteAllText(($file -replace '[.]md$', '.json'), (@{ Hash = $StateHash; Base = $Base; Report = (Split-Path $file -Leaf); Steps = $stepsJson
+[IO.File]::WriteAllText(($file -replace '[.]md$', '.json'), (@{ Hash = $StateHash; Base = $Base; Commit = ((& git -C $Worktree rev-parse HEAD 2>$null) -join ''); Report = (Split-Path $file -Leaf); Steps = $stepsJson
     Failures = @($script:AllFailures) } | ConvertTo-Json -Depth 5), $Utf8)
 if ($KeepWork) { "work=$Work" } else { Remove-Item -Recurse -Force -LiteralPath $Work -ErrorAction SilentlyContinue }
 "report=$file"
