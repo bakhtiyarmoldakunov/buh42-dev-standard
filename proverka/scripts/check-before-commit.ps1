@@ -37,7 +37,10 @@ $BslJar = 'C:\Tools\1c-ai\bsl-language-server-1.1.0-rc.5-exec.jar'
 $BslRules = Join-Path $Tools 'bsl-language-server.json'   # правила анализатора: пределы параметров метода 7 и 3 со значениями по умолчанию (стандарт ИТС, решение №115)
 $V8 = Join-Path $(if ($env:BUH42_V8_BIN) { $env:BUH42_V8_BIN } else { 'C:\Program Files (x86)\1cv8\8.5.4.1306\bin' }) '1cv8.exe'
 $Ps32 = 'C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
-$Ib = $(if ($env:BUH42_CRM_IB) { $env:BUH42_CRM_IB } else { 'C:\Users\user\Documents\tardis' })
+# База только явно (№171): без BUH42_CRM_IB и с -SkipTests в базу ничего не грузится - можно попасть в чужую базу.
+$Ib = [string]$env:BUH42_CRM_IB
+$NoBase = $SkipTests -or -not $Ib
+$NoBaseText = $(if ($SkipTests) { 'не выполнялась (-SkipTests: база не нужна)' } else { 'не выполнялась: не задана BUH42_CRM_IB (путь базы указывается явно)' })
 $IbUser = $(if ($env:BUH42_CRM_USER) { $env:BUH42_CRM_USER } else { 'Andrey_D_Beta' })
 $Conn = @('DESIGNER', '/F', "`"$Ib`"", "/N`"$IbUser`"", '/DisableStartupDialogs')
 New-Item -ItemType Directory -Force $Work, $Reports | Out-Null
@@ -197,6 +200,9 @@ else {
         $(if ($noRules) { '; нет файла правил bsl-language-server.json рядом со скриптом' } elseif (-not $bslOk) { '; анализатор не завершился' } else { '' }) + "`n" + ($lines -join '; ') + "`n" + ($detail -join "`n")).Trim())
 }
 
+if ($NoBase) {
+    $loadOk = $false; Step 'Загрузка в локальную CRM' $false $NoBaseText; Step 'в. CheckModules и CheckConfig' $false $NoBaseText
+} else {
 # --- загрузка в локальную CRM: расширения рабочей копии; основная конфигурация - скриптом, если ее файлы менялись
 $extNames = @($changed | Where-Object { $_ -like 'src/extensions/*' } | ForEach-Object { $_.Split('/')[2] } | Sort-Object -Unique)
 $mainChanged = @($changed | Where-Object { $_ -like 'src/configuration/*' }).Count -gt 0
@@ -250,6 +256,7 @@ $changedModules = @($changed | Where-Object { $_ -match '/(CommonModules|Reports
 $ccKnownChanged = @($ccAll | Where-Object { $baseline -contains $_ } | Where-Object { $m = $_; @($changedModules | Where-Object { $m -match ('\.' + [regex]::Escape($_) + '\.') }).Count -gt 0 })
 Step 'в. CheckModules и CheckConfig' ($cmOk -and $ccBlock.Count -eq 0) (($cm -join '; ') + "; CheckConfig расширений: новых сообщений $($ccNew.Count) (блокирующих $($ccBlock.Count)), известных в измененных модулях $($ccKnownChanged.Count)" +
     $(if ($ccNew.Count) { "`n" + (($ccNew | Select-Object -First 20 | ForEach-Object { "  - $_" }) -join "`n") } else { '' }))
+}
 
 # --- (г) YaXUnit: тестовые модули рабочей копии (unit - Тест_Юнит_*, all - все Тест_*); Tormozit выключается и
 # включается обратно. Модуль, который не инициализируется в локальной CRM (ссылается на объекты основной конфигурации,
@@ -323,6 +330,7 @@ foreach ($o in $workObjs) {
 $sharedText = $(if ($sharedObjs.Count) { "задет общий код: " + ($sharedObjs -join ', ') } else { 'общий код не задет' }) +
     $(if ($TestScope -eq 'changed' -and $frCommits.Count) { "; файлов после полного прогона $($frCommits[0].Substring(0, [Math]::Min(8, $frCommits[0].Length))), не покрытых другими прогонами и test: $($scopeFiles.Count)$(if ($frNotes.Count) { '; ' + ($frNotes -join '; ') })" } else { '' })
 if ($SkipTests) { Step 'г. Тесты YaXUnit' $false 'пропущены (-SkipTests)' }
+elseif ($NoBase) { Step 'г. Тесты YaXUnit' $false $NoBaseText }
 elseif ($TestScope -eq 'changed' -and ($sharedObjs.Count -or -not $frCommits.Count -or $frErr.Count)) {
     Step 'г. Тесты YaXUnit' $false ("область changed не допускается: " + $(if ($frErr.Count) { 'отметка полного прогона не подтверждена: ' + ($frErr -join '; ') } elseif (-not $frCommits.Count) { 'нет -FullRunDone (отчёт полного прогона этой ветки)' } else { $sharedText + ' - нужен полный прогон -TestScope unit' }) + " (№160)")
 }
@@ -634,8 +642,25 @@ foreach ($f in (Invoke-GitText @('ls-files', '--others', '--exclude-standard', '
 }
 $sizeTest = $sizeTestAdd + $sizeTestDel
 if ($size -gt 0 -and $sizeTest -gt 3 * $size) { [void]$warn6.Add("  - тестов $sizeTest строк, втрое больше кода ($size): что можно удалить, не потеряв критериев (О1)") }
-$newExports = New-Object Collections.ArrayList
+$newExports = New-Object Collections.ArrayList; $d8 = New-Object Collections.ArrayList
 foreach ($a in $added) {
+    # (д8, №171) Журнал регистрации в тестах читается только общим помощником модуля ТестыMCP (свой сеанс, прирост «после минус до»):
+    # прямой вызов в другом модуле тестов засчитывает чужие записи (!223, !236).
+    if ($a[0] -like 'src/extensions/Buh42_CRM_Tests/*.bsl' -and $a[0] -notmatch '/CommonModules/ТестыMCP/' -and $a[2] -notmatch '^\s*//' -and $a[2] -match 'ВыгрузитьЖурналРегистрации\s*\(') {
+        [void]$d8.Add("  - $($a[0]):$($a[1]) журнал регистрации в тесте напрямую - только помощником ТестыMCP (свой сеанс, прирост)") }
+    if ($a[0] -match '/CommonModules/ТестыMCP/' -and $a[2] -match 'ВыгрузитьЖурналРегистрации\s*\(' -and $a[2] -notmatch 'Сеанс') {
+        [void]$warn6.Add("  - $($a[0]):$($a[1]) выгрузка журнала: отбор по сеансу задан? (№171)") }
+    # История ревью в комментариях кода (№171): комментарий объясняет код, а не круги ревью и долги.
+    if ($a[0] -like 'src/*.bsl' -and $a[0] -notlike 'src/extensions/YAXUNIT/*' -and $a[2] -match '//(.*)$') {
+        $cmt = $Matches[1]; $codePart = $a[2].Substring(0, $a[2].Length - $cmt.Length - 2)
+        if (($codePart -replace '"[^"]*"', '').Length -eq $codePart.Length -or $codePart -notmatch '"') {
+            if ($cmt -match '(?i)(ревью|ревьюер|круг(е|а|у)?\s+\d|долг(а|у)?\s*№|(?<![\wА-Яа-яЁё])О\d{1,2}(?![\dА-Яа-яЁё])|замечани[еяй]\s+(проверяющ|внешн))') {
+                [void]$d8.Add("  - $($a[0]):$($a[1]) история ревью в комментарии (ревью, круг, долг, О№) - в журнал фичи, не в код") }
+            elseif ($cmt -match '№\s*\d') { [void]$warn6.Add("  - $($a[0]):$($a[1]) номер «№» в комментарии: ссылка на журнал или ревью? (№171)") }
+        }
+    }
+    # Одно предложение из нескольких НСтр (№171): НСтр аргументом СтрШаблон.
+    if ($a[0] -like 'src/*.bsl' -and $a[2] -match 'СтрШаблон\s*\(.*,\s*НСтр\s*\(') { [void]$warn6.Add("  - $($a[0]):$($a[1]) НСтр аргументом СтрШаблон: одно предложение собрано из нескольких НСтр? (№171)") }
     # Тест меняет данные, которые не создавал? (№170)
     if ($a[0] -like 'src/extensions/Buh42_CRM_Tests/*.bsl' -and $a[2] -notmatch '^\s*//' -and $a[2] -match '\.ПолучитьОбъект\s*\(\s*\)') {
         [void]$warn6.Add("  - $($a[0]):$($a[1]) ПолучитьОбъект() в тесте: объект создан этим тестом? Чужие данные только читать") }
@@ -662,15 +687,16 @@ if ($MrDescription -and (Test-Path -LiteralPath $MrDescription)) {
 } elseif ($MrDescription) { [void]$warn6.Add("  - нет файла описания $MrDescription") }
 # --- (д7) обрезка текста, уходящего в исключение или журнал, без маски номеров (№166, №168; повтор О17 в !223).
 # В каждой процедуре, которую задел дифф (старый код в ней - тоже, №156), ищется обрезка Лев/Сред/Прав(..., <число>) любой длины:
-#   - внутри строки с ВызватьИсключение, ЗаписьЖурналаРегистрации или присваиванием переменной «…Ошибк…/…Причин…»;
+#   - внутри оператора (до «;», строки-продолжения склеиваются) с ВызватьИсключение, ЗаписьЖурналаРегистрации, обёртками
+#     Вызвать(Неожиданный|Ошибку)… или присваиванием переменной «…Ошибк…/…Причин…»;
 #   - в переменную (Пер = Лев(...)), которая ниже попадает в такую строку;
 #   - выше вызова маски в той же процедуре.
 # Не нарушение: маска в самом выражении обрезки (Лев(ТекстБезНомеров(Т), 50)) или вызов единой функции маски и обрезки.
 # Законный случай (обрезается не чужой текст) - комментарий «// обрезка своего текста: <почему>» в строке обрезки, его видит ревью.
 # В остальных процедурах изменённых файлов то же - предупреждением д6.
-$maskRx = '(ТекстБезНомеров|ТекстОшибкиДляЖурнала)\s*\('
+$maskRx = '(ТекстБезНомеров|ТекстОшибкиДляЖурнала|ТекстБезДлинныхЧисел|НачалоТекстаБезДлинныхЧисел)\s*\('   # маски и единая функция маски и обрезки
 $cutRx = '(?<![\wА-Яа-яЁё.])(Лев|Сред|Прав)\s*\([^;]*?,\s*\d+\s*\)'
-$sinkRx = '(?<![\wА-Яа-яЁё.])(ВызватьИсключение|ЗаписьЖурналаРегистрации)(?![\wА-Яа-яЁё])|^\s*[\wА-Яа-яЁё.]*(Ошибк|Причин)[\wА-Яа-яЁё]*\s*='   # и присваивание тексту ошибки или причине
+$sinkRx = '(?<![\wА-Яа-яЁё])(ВызватьИсключение|ЗаписьЖурналаРегистрации|Вызвать(Неожиданный|Ошибку)[\wА-Яа-яЁё]*)(?![\wА-Яа-яЁё])|^\s*[\wА-Яа-яЁё.]*(Ошибк|Причин)[\wА-Яа-яЁё]*\s*='   # и присваивание тексту ошибки или причине
 $cutBad = New-Object Collections.ArrayList; $cutWarn = New-Object Collections.ArrayList
 $touched = @{}
 foreach ($a in $added) {
@@ -686,9 +712,19 @@ foreach ($f in $touched.Keys) {
         if ($s -ge 0 -and $L[$i] -match '^\s*Конец(Функции|Процедуры)') {
             $hit = $false; for ($k = $s; $k -le $i; $k++) { if ($touched[$f].Contains($k)) { $hit = $true; break } }
             $cutVars = @{}; $cutLine = -1; $found = New-Object Collections.ArrayList
-            for ($k = $s; $k -le $i; $k++) {
-                $raw = $L[$k]; $t = ($raw -replace '"[^"]*"', '""') -replace '//.*$', ''
-                if (-not $t.Trim()) { continue }
+            # Операторы: строки склеиваются до «;» или ключевого слова (Тогда, Цикл, Иначе, Конец…), строка-продолжение «|» - в литерале.
+            $stmts = New-Object Collections.ArrayList; $buf = ''; $bufRaw = ''; $st0 = -1
+            $b0 = $s; while ($b0 -lt $i -and $L[$b0] -notmatch '\)\s*(Экспорт)?\s*(//.*)?$') { $b0++ }   # тело - после заголовка
+            for ($k = $b0 + 1; $k -lt $i; $k++) {
+                $c = (($L[$k] -replace '"[^"\r\n]*("|$)', '""') -replace '^\s*\|[^"]*("|$)', '""') -replace '//.*$', ''
+                if (-not $c.Trim()) { if ($L[$k] -match '//\s*обрезка своего текста:') { $bufRaw += ' ' + $L[$k] }; continue }
+                if ($st0 -lt 0) { $st0 = $k }
+                $buf += ' ' + $c; $bufRaw += ' ' + $L[$k]
+                if ($c -match ';\s*$' -or $c -match '(?<![\wА-Яа-яЁё])(Тогда|Цикл|Иначе|Попытка|Исключение|Конец\w*)\s*$' -or $k -eq $i - 1) {
+                    [void]$stmts.Add(@($st0, $buf, $bufRaw)); $buf = ''; $bufRaw = ''; $st0 = -1 }
+            }
+            foreach ($stm in $stmts) {
+                $k = $stm[0]; $t = $stm[1]; $raw = $stm[2]
                 $own = $raw -match '//\s*обрезка своего текста:'
                 $cutHere = -not $own -and $t -match $cutRx -and $t -notmatch $maskRx
                 if ($cutHere -and $t -match $sinkRx) { [void]$found.Add("$($k + 1) обрезка прямо в исключении или записи журнала") }
@@ -711,6 +747,7 @@ if ($warn6.Count) { $w6Text += "`n" + (($warn6 | Select-Object -First 40) -join 
 Step 'д6. Предупреждения для ревью (не блокируют)' $true $w6Text
 $cutBad = @($cutBad | Sort-Object -Unique)
 Step 'д7. Обрезка без маски номеров' ($cutBad.Count -eq 0) $(if ($cutBad.Count) { "найдено: $($cutBad.Count) (маска номеров до обрезки или единая функция маски и обрезки; не чужой текст - комментарий «// обрезка своего текста: <почему>»)`n" + ($cutBad -join "`n") } else { 'нет' })
+Step 'д8. Журнал в тестах и история ревью в комментариях' ($d8.Count -eq 0) $(if ($d8.Count) { "найдено: $($d8.Count)`n" + (@($d8 | Select-Object -First 30) -join "`n") } else { 'нет' })
 
 # --- (д3) ID элементов форм (журнал процесса №124): две ветки берут один и тот же «следующий свободный» ID, git сливает
 # текст без конфликта, а платформа такую форму загружает и выгружает молча (CheckConfig ошибок не видит), в клиенте же
