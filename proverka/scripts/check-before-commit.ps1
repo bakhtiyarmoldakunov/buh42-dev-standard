@@ -13,7 +13,8 @@
     [string]$MutationTable = '',                          # таблица порчи строк (файл): строки «| файл:строка | что заменено | какой тест упал |» и метка @<8 знаков хеша состояния>
     [string]$CoverageXml = '',                            # genericCoverage XML от run-cov.ps1, снятый на этом состоянии; проверяется coverage-check.ps1
     [string]$SizeApproved = '',
-    [string]$SizeBase = '',                               # база только для шага д5 (ветка поверх неслитого запроса - его ветка); пусто - $Base                           # согласие пользователя на запрос больше 400 строк: «где и когда сказал» (№151)
+    [string]$SizeBase = '',
+    [string]$MrDescription = '',                          # файл описания запроса - для предупреждения о внутренних номерах (№154)                               # база только для шага д5 (ветка поверх неслитого запроса - его ветка); пусто - $Base                           # согласие пользователя на запрос больше 400 строк: «где и когда сказал» (№151)
     [string]$CoverageExceptions = ''                      # исключения покрытия (шаг 4 порядка): «файл:строка - причина; ...», каждая непокрытая строка должна быть названа
 )
 # Локальная проверка рабочей копии до коммита: файлы, BSL LS, CheckModules/CheckConfig, YaXUnit, запрещенное в диффе,
@@ -505,6 +506,41 @@ $sizeOk = $size -le $sizeLimit -or [bool]$SizeApproved.Trim()
 $sizeText = "строк рабочего кода: $size (+$sizeAdd/-$sizeDel) от точки ветвления с $sizeRef $($mb.Substring(0, [Math]::Min(8, $mb.Length))), предел $sizeLimit" +
     $(if ($size -gt $sizeLimit) { if ($SizeApproved.Trim()) { "; больше предела с согласия пользователя: $SizeApproved" } else { '; БОЛЬШЕ ПРЕДЕЛА - делить на итерации или -SizeApproved с согласием пользователя (№150)' } } else { '' })
 Step 'д5. Размер запроса' $sizeOk $sizeText
+
+# --- (д6) предупреждения для ревью (№154): не блокируют, каждое разбирает итоговое ревью.
+$warn6 = New-Object Collections.ArrayList
+$sizeTestAdd = 0; $sizeTestDel = 0
+foreach ($l in (Invoke-GitText @('diff', '--numstat', $mb, '--', 'src/extensions/Buh42_CRM_Tests/'))) {
+    $c = $l -split "`t"; if ($c.Count -ge 3 -and $c[2] -like '*.bsl' -and $c[0] -match '^\d+$') { $sizeTestAdd += [int]$c[0]; $sizeTestDel += [int]$c[1] }
+}
+foreach ($f in (Invoke-GitText @('ls-files', '--others', '--exclude-standard', '--', 'src/extensions/Buh42_CRM_Tests/'))) {
+    if ($f -like '*.bsl') { $sizeTestAdd += @([IO.File]::ReadAllLines((Join-Path $Worktree $f))).Count }
+}
+$sizeTest = $sizeTestAdd + $sizeTestDel
+if ($size -gt 0 -and $sizeTest -gt 3 * $size) { [void]$warn6.Add("  - тестов $sizeTest строк, втрое больше кода ($size): что можно удалить, не потеряв критериев (О1)") }
+$newExports = New-Object Collections.ArrayList
+foreach ($a in $added) {
+    if ($a[0] -notlike 'src/*.bsl' -or $a[0] -like 'src/extensions/Buh42_CRM_Tests/*') { continue }
+    $text = $a[2].TrimEnd("`r")
+    # Обрезка чужого текста без маски номеров: маска - раньше обрезки (О17).
+    if ($text -notmatch '^\s*//' -and $text -match '(?<![\wА-Яа-яЁё.])Лев\s*\([^;]*,\s*(\d{3,})\s*\)' -and [int]$Matches[1] -ge 100 -and $text -notmatch 'ТекстБезНомеров') {
+        [void]$warn6.Add("  - $($a[0]):$($a[1]) обрезка Лев(..., $($Matches[1])) без ТекстБезНомеров в строке: маска раньше обрезки? (О17)")
+    }
+    if ($text -match '^\s*(Функция|Процедура)\s+([\wА-Яа-яЁё]+)\s*\(.*\)\s*Экспорт') { [void]$newExports.Add(@($a[0], $a[1], $Matches[2])) }
+}
+foreach ($e in $newExports) {
+    $hits = @(& git -c core.quotepath=off -C $Worktree grep -n -w -F -e $e[2] -- 'src/' ':!src/extensions/Buh42_CRM_Tests/' ':!src/extensions/YAXUNIT/' 2>$null |
+        Where-Object { $_ -notmatch '^\s*[^:]+:\d+:\s*//' -and $_ -notmatch '(Функция|Процедура)\s+' + [regex]::Escape($e[2]) + '\s*\(' })
+    if (-not $hits.Count) { [void]$warn6.Add("  - $($e[0]):$($e[1]) новая экспортная $($e[2]) без вызова в рабочем коде: вызовет следующий запрос - назвать его в описании; экспорт ради теста запрещён") }
+}
+if ($MrDescription -and (Test-Path -LiteralPath $MrDescription)) {
+    $dl = @(Get-Content -LiteralPath $MrDescription -Encoding UTF8 -TotalCount 40)
+    $ids = @($dl | Where-Object { $_ -match '(КП-\d|(?<![\wА-Яа-яЁё])К-\d|ред\.\s*\d|(?<![\wА-Яа-яЁё])п\.\s*\d|№\s*\d)' })
+    if ($ids.Count) { [void]$warn6.Add("  - описание: внутренние номера в первых 40 строках ($($ids.Count) строк): читателю без постановки они непонятны") }
+} elseif ($MrDescription) { [void]$warn6.Add("  - нет файла описания $MrDescription") }
+$w6Text = "предупреждений: $($warn6.Count)"
+if ($warn6.Count) { $w6Text += "`n" + (($warn6 | Select-Object -First 40) -join "`n") }
+Step 'д6. Предупреждения для ревью (не блокируют)' $true $w6Text
 
 # --- (д3) ID элементов форм (журнал процесса №124): две ветки берут один и тот же «следующий свободный» ID, git сливает
 # текст без конфликта, а платформа такую форму загружает и выгружает молча (CheckConfig ошибок не видит), в клиенте же
