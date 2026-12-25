@@ -748,7 +748,7 @@ $cutBad = @($cutBad | Sort-Object -Unique)
 $RulesCutoff = [DateTimeOffset]::Parse('2026-12-25T13:30:00Z')
 $firstOwn = @(Invoke-GitText @('log', '--reverse', '--format=%aI', "$((Invoke-GitText @('merge-base', 'HEAD', $Base)) -join '')..HEAD")) | Select-Object -First 1
 # Ветка, начатая до запретов, но без своих коммитов к этому времени, - явным списком (вторая часть сбора счетов, 2а).
-$OldBranchNames = @('Bahtiyar/directbank-vidy-oshibok-sbora')
+$OldBranchNames = @('Bahtiyar/directbank-vidy-oshibok-sbora', 'Bahtiyar/token-status-check')
 $OldBranch = [bool]($firstOwn -and [DateTimeOffset]::Parse($firstOwn) -lt $RulesCutoff) -or $OldBranchNames -contains $branch
 if ($OldBranch) {
     foreach ($x in $cutBad) { [void]$warn6.Add("$x (д7; ветка начата $firstOwn, до запрета - исправить в строках, которые запрос и так трогает)") }
