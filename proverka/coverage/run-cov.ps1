@@ -1,4 +1,4 @@
-﻿param([string]$Ib, [string]$W, [string]$Out, [switch]$NoCoverage)
+﻿param([string]$Ib, [string]$W, [string]$Out, [switch]$NoCoverage, [int]$Port = 0)
 # Прогон юнит-тестов YAxUnit (Тест_Юнит_*) в копии базы стенда; с покрытием - через dbgs + Coverage41C.
 # Код 0 - тесты выполнялись, 2 - отчета YAxUnit нет или в нем ноль тестов (покрытие по такому прогону считать нельзя).
 # Рядом с файлом покрытия пишется отметка <Out>.tests.txt (tests=N failed=M): ее требует coverage-check.ps1.
@@ -7,7 +7,13 @@ $Bin = 'C:\Program Files (x86)\1cv8\8.5.4.1306\bin'
 $Cov = 'C:\Tools\1c-ai\coverage41c\Coverage41C-2.8.0\bin\Coverage41C.bat'
 $env:JAVA_HOME = 'C:\Program Files\1C\1CE\components\axiom-jdk-full-25.0.4+5-x86_64'   # плагины EDT 2026.2 собраны под Java 25
 $env:EDT_LOCATION = 'C:\Program Files\1C\1CE\components\1c-edt-2026.2.2+21-x86_64\plugins'
-$Url = 'http://127.0.0.1:1550'
+# Порт отладки - свой у каждой задачи (№176): -Port, иначе из пути рабочей копии (1551-1649, у одной копии всегда один).
+# Занятый порт - отказ: второй замер не встаёт поверх чужого, а stop по своему адресу не трогает чужой. DefAlias не менять (покрытие 0).
+if (-not $Port) { $h = 0; foreach ($ch in ([IO.Path]::GetFullPath($W).ToLowerInvariant()).ToCharArray()) { $h = ($h * 31 + [int]$ch) % 99991 }; $Port = 1551 + ($h % 99) }
+if (-not $NoCoverage -and @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue).Count) {
+    "ОШИБКА: порт $Port занят (идёт другой замер или чужой dbgs) - укажите свободный -Port"; exit 3 }
+"порт отладки: $Port"
+$Url = "http://127.0.0.1:$Port"
 $Work = Join-Path (Split-Path $Ib) ('run-' + (Get-Date -Format 'HHmmss')); New-Item -ItemType Directory -Force $Work | Out-Null
 if ($Out) { $od = Split-Path -Parent $Out; if ($od) { New-Item -ItemType Directory -Force $od | Out-Null } }   # без папки инструмент покрытия зависает
 if ($Out) { Remove-Item -LiteralPath $Out, "$Out.tests.txt" -Force -ErrorAction SilentlyContinue }   # старый замер не должен сойти за новый
@@ -20,7 +26,7 @@ $a = @('ENTERPRISE', '/F', "`"$Ib`"", '/N"Andrey_D_Beta"', '/DisableStartupDialo
 $dbgs = $null; $cp = $null
 try {
     if (-not $NoCoverage) {
-        $dbgs = Start-Process "$Bin\dbgs.exe" -ArgumentList @('--addr=127.0.0.1', '--port=1550') -PassThru -WindowStyle Hidden
+        $dbgs = Start-Process "$Bin\dbgs.exe" -ArgumentList @('--addr=127.0.0.1', "--port=$Port") -PassThru -WindowStyle Hidden
         Start-Sleep 3
         $ext = foreach ($e in 'Buh42_CRM_Agent', 'Buh42_CRM_Bank', 'ApiMCP', 'Buh42_CRM_Tests') { "--extension=$e=extensions\$e" }
         $cp = Start-Process cmd.exe -ArgumentList (@('/c', "`"`"$Cov`" start -i DefAlias -u $Url -P `"$W\src`" -s configuration $ext -o `"$Out`" > `"$Work\cov.log`" 2>&1`"")) -PassThru -WindowStyle Hidden

@@ -26,6 +26,9 @@
 # В отчет не пишутся строки диффа: только имена файлов, номера строк и вид находки.
 # Ошибки нативных команд (git) проверяются по коду возврата; вывод git - в UTF-8 (пути с кириллицей).
 $ErrorActionPreference = 'Continue'
+# Ошибка выполнения внутри любого шага (№176): записывается, итог «не готово» (шаг «з»), а не тихий «пройден».
+$ScriptErrors = New-Object Collections.ArrayList
+trap { [void]$ScriptErrors.Add("строка $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)"); continue }
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
 $OutputEncoding = [Console]::OutputEncoding
 $Tools = $PSScriptRoot
@@ -370,16 +373,16 @@ else {
     $exclText = if ($excluded.Count) { "`nисключены (не инициализируются в локальной CRM): " + ($excluded -join ', ') } else { '' }
     $exclChanged = @($excluded | Where-Object { $changedTests -contains $_ })
     if (Test-Path $rep) {
-        [xml]$x = Get-Content $rep -Raw -Encoding UTF8
-        $suites = $x.SelectNodes("//*[local-name()='testsuite']")
+        [xml]$yaxXml = Get-Content $rep -Raw -Encoding UTF8
+        $suites = $yaxXml.SelectNodes("//*[local-name()='testsuite']")
         $t = ($suites | Measure-Object -Property tests -Sum).Sum
         $fl = ($suites | ForEach-Object { [int]$_.failures + [int]$_.errors } | Measure-Object -Sum).Sum
         # Упавшие тесты: «известные» (tools\yaxunit-known-failures.txt - падают в локальной CRM-копии прода на всех ветках,
         # в модулях, которые ветки не меняют) не блокируют; остальные - блокируют.
-        $failed = @($x.SelectNodes("//*[local-name()='failure' or local-name()='error']") | ForEach-Object { [string]$_.ParentNode.name } | Sort-Object -Unique)
+        $failed = @($yaxXml.SelectNodes("//*[local-name()='failure' or local-name()='error']") | ForEach-Object { [string]$_.ParentNode.name } | Sort-Object -Unique)
         $knownFile = Join-Path $Tools 'yaxunit-known-failures.txt'
         $knownFail = if (Test-Path $knownFile) { @(Get-Content $knownFile -Encoding UTF8 | Where-Object { $_ }) } else { @() }
-        $fnodes = @($x.SelectNodes("//*[local-name()='failure' or local-name()='error']"))
+        $fnodes = @($yaxXml.SelectNodes("//*[local-name()='failure' or local-name()='error']"))
         $script:FailureKeys = @($fnodes | ForEach-Object { Get-FailKey $_ } | Sort-Object -Unique)
         # Падения, которые есть и на чистой test (№163): тест засчитан, если все его падения там есть.
         $baseOnly = @($failed | Where-Object { $nm = $_; $BaseFail -and $knownFail -notcontains $nm -and
@@ -751,7 +754,7 @@ foreach ($f in $touched.Keys) {
                 }
                 if ($cutLine -ge 0 -and $k -gt $cutLine -and $t -match $maskRx) { [void]$found.Add("$($cutLine + 1) обрезка выше маски (строка $($k + 1))"); $cutLine = -1 }
             }
-            foreach ($x in $found) { if ($hit) { [void]$cutBad.Add("  - ${f}:$x") } else { [void]$cutWarn.Add("  - ${f}:$x") } }
+            foreach ($fx in $found) { if ($hit) { [void]$cutBad.Add("  - ${f}:$fx") } else { [void]$cutWarn.Add("  - ${f}:$fx") } }
             $s = -1
         }
     }
@@ -767,8 +770,8 @@ $firstOwn = @(Invoke-GitText @('log', '--reverse', '--format=%aI', "$((Invoke-Gi
 $OldBranchNames = @('Bahtiyar/directbank-vidy-oshibok-sbora', 'Bahtiyar/token-status-check')
 $OldBranch = [bool]($firstOwn -and [DateTimeOffset]::Parse($firstOwn) -lt $RulesCutoff) -or $OldBranchNames -contains $branch
 if ($OldBranch) {
-    foreach ($x in $cutBad) { [void]$warn6.Add("$x (д7; ветка начата $firstOwn, до запрета - исправить в строках, которые запрос и так трогает)") }
-    foreach ($x in $d8) { [void]$warn6.Add("$x (д8; ветка начата $firstOwn, до запрета - исправить в строках, которые запрос и так трогает)") }
+    foreach ($fx in $cutBad) { [void]$warn6.Add("$fx (д7; ветка начата $firstOwn, до запрета - исправить в строках, которые запрос и так трогает)") }
+    foreach ($fx in $d8) { [void]$warn6.Add("$fx (д8; ветка начата $firstOwn, до запрета - исправить в строках, которые запрос и так трогает)") }
     $cutBad = @(); $d8 = New-Object Collections.ArrayList
 }
 $w6Text = "предупреждений: $($warn6.Count)"
@@ -956,6 +959,7 @@ if ($CoverageXml) {
 Step 'е5. Покрытие' $cvOk $cvText
 
 # --- отчет
+if ($ScriptErrors.Count) { Step 'з. Ошибки выполнения скрипта' $false ("ошибок: $($ScriptErrors.Count) - шаги рядом с ними могли показать «пройден» без проверки`n" + (@($ScriptErrors | Select-Object -First 15 | ForEach-Object { "  - $_" }) -join "`n")) }
 $ready = -not ($Steps.Keys | Where-Object { Test-StepBlocks $Steps[$_] $_ })
 $date = Get-Date -Format 'yyyy-MM-dd_HHmm'
 $file = Join-Path $Reports "$safeBranch-$date.md"
