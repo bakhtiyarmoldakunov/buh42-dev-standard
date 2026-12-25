@@ -6,7 +6,8 @@
     [string]$RealStand = '',                              # проверка на реальном стенде: "<стенд>; <базы и версии>; <что вызвано>; <сверка с базой: совпало>"
     [string]$MainLoadScript = '',                         # скрипт, приводящий основную конфигурацию локальной CRM к ветке
     [switch]$SkipTests,
-    [ValidateSet('all', 'unit')][string]$TestScope = 'unit', # all - все модули Тест_*; unit - только юнит-модули (Тест_Юнит_*)
+    [ValidateSet('all', 'unit', 'changed')][string]$TestScope = 'unit', # all - все Тест_*; unit - Тест_Юнит_*; changed - свои и вызывающие изменённое (№160)
+    [string]$FullRunDone = '',                            # для -TestScope changed: отчёт или хеш прошлого полного прогона этой ветки (№160)
     [switch]$KeepWork,                                    # не удалять рабочий каталог (логи 1С, отчеты анализатора)
     [switch]$ReuseReport,                                 # шаги а-д - из последнего отчета ветки с тем же хешем; заново - только отметки е
     [string]$Name = '',                                   # имя для отчета вместо ветки (например, шаг цепочки local/chain)
@@ -223,11 +224,32 @@ Step 'в. CheckModules и CheckConfig' ($cmOk -and $ccBlock.Count -eq 0) (($cm -
 # --- (г) YaXUnit: тестовые модули рабочей копии (unit - Тест_Юнит_*, all - все Тест_*); Tormozit выключается и
 # включается обратно. Модуль, который не инициализируется в локальной CRM (ссылается на объекты основной конфигурации,
 # которых в копии нет), исключается из прогона с записью в отчет; исключение модуля, измененного в ветке, - провал шага.
+# Общий код (№160): изменённый объект рабочего кода (общий модуль, отчёт, регистр, справочник, обработка), к которому
+# обращается рабочий код вне изменённых файлов запроса. Задет - после первой отправки нужен полный прогон (-TestScope all).
+$workChanged = @($changed | Where-Object { $_ -like 'src/*' -and $_ -notlike 'src/extensions/Buh42_CRM_Tests/*' -and $_ -notlike 'src/extensions/YAXUNIT/*' })
+$workObjs = @($workChanged | Where-Object { $_ -match '/(CommonModules|Reports|InformationRegisters|Catalogs|DataProcessors)/([^/]+)/' } | ForEach-Object { $Matches[2] } | Sort-Object -Unique)
+$sharedObjs = New-Object Collections.ArrayList
+foreach ($o in $workObjs) {
+    $users = @(& git -c core.quotepath=off -C $Worktree grep -l -F -e "$o." -- 'src/' ':!src/extensions/Buh42_CRM_Tests/' ':!src/extensions/YAXUNIT/' 2>$null |
+        Where-Object { $_ -like '*.bsl' -and $workChanged -notcontains $_ -and $_ -notmatch "/$([regex]::Escape($o))/" })
+    if ($users.Count) { [void]$sharedObjs.Add("$o (вызывают вне запроса: $($users.Count))") }
+}
+$sharedText = if ($sharedObjs.Count) { "задет общий код: " + ($sharedObjs -join ', ') } else { 'общий код не задет' }
 if ($SkipTests) { Step 'г. Тесты YaXUnit' $false 'пропущены (-SkipTests)' }
+elseif ($TestScope -eq 'changed' -and ($sharedObjs.Count -or -not $FullRunDone.Trim())) {
+    Step 'г. Тесты YaXUnit' $false ("область changed не допускается: " + $(if (-not $FullRunDone.Trim()) { 'нет -FullRunDone (полный прогон этой ветки ещё не отмечен)' } else { $sharedText + ' - нужен -TestScope all' }) + " (№160)")
+}
 else {
     $mask = if ($TestScope -eq 'unit') { 'Тест_Юнит_*.xml' } else { 'Тест_*.xml' }
     $mods = New-Object Collections.ArrayList
     Get-ChildItem (Join-Path $Worktree 'src\extensions\Buh42_CRM_Tests\CommonModules') -Filter $mask | ForEach-Object { [void]$mods.Add($_.BaseName) }
+    if ($TestScope -eq 'changed') {
+        # Свои тесты (изменённые модули тестов) и тесты мест, которые обращаются к изменённым объектам рабочего кода.
+        $keep = @($mods | Where-Object { $m = $_; $mf = Join-Path $Worktree "src\extensions\Buh42_CRM_Tests\CommonModules\$m\Ext\Module.bsl"
+            ($changed -match "Buh42_CRM_Tests/CommonModules/$([regex]::Escape($m))/").Count -gt 0 -or
+            ((Test-Path -LiteralPath $mf) -and @($workObjs | Where-Object { Select-String -LiteralPath $mf -SimpleMatch -Quiet -Pattern ($_ + '.') }).Count -gt 0) })
+        $mods.Clear(); foreach ($k in $keep) { [void]$mods.Add($k) }
+    }
     $changedTests = @($changed | Where-Object { $_ -match 'Buh42_CRM_Tests/CommonModules/([^/]+)/' } | ForEach-Object { $Matches[1] } | Sort-Object -Unique)
     $excluded = New-Object Collections.ArrayList
     $rep = Join-Path $Work 'yax-report.xml'; $yaxLog = Join-Path $Work 'yax-log.txt'
@@ -266,7 +288,7 @@ else {
         $script:AllFailures = $failed
         $fl = $newFail.Count
         $names = $newFail | Select-Object -First 30 | ForEach-Object { "  - $_" }
-        Step 'г. Тесты YaXUnit' ($t -gt 0 -and $fl -eq 0 -and $exclChanged.Count -eq 0) ("область: $TestScope; модулей в прогоне: $($mods.Count), тестов: $t, упало новых: $fl, не подтверждено (падают в локальной копии прода во всех ветках, ждут базового прогона на test): $($failed.Count - $fl)" +
+        Step 'г. Тесты YaXUnit' ($t -gt 0 -and $fl -eq 0 -and $exclChanged.Count -eq 0) ("область: $TestScope$(if ($TestScope -eq 'changed') { " (полный прогон: $FullRunDone; $sharedText; модули: $($mods -join ', '))" } else { "; $sharedText" }); модулей в прогоне: $($mods.Count), тестов: $t, упало новых: $fl, не подтверждено (падают в локальной копии прода во всех ветках, ждут базового прогона на test): $($failed.Count - $fl)" +
             $(if ($failed.Count - $fl) { "`n  не подтверждено: " + ((@($failed | Where-Object { $knownFail -contains $_ })) -join '; ') } else { '' }) +
             $exclText + $(if ($exclChanged.Count) { "`nисключены измененные в ветке: " + ($exclChanged -join ', ') } else { '' }) +
             $(if ($fl) { "`n" + ($names -join "`n") } else { '' }))
