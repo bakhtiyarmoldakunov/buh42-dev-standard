@@ -7,7 +7,8 @@
     [string]$MainLoadScript = '',                         # скрипт, приводящий основную конфигурацию локальной CRM к ветке
     [switch]$SkipTests,
     [ValidateSet('all', 'unit', 'changed')][string]$TestScope = 'unit', # all - все Тест_*; unit - Тест_Юнит_*; changed - свои и вызывающие изменённое (№160)
-    [string]$FullRunDone = '',                            # для -TestScope changed: отчёт или хеш прошлого полного прогона этой ветки (№160)
+    [string]$FullRunDone = '',
+    [string[]]$DispatcherModules = @('СервисныеОперации'), # вызов только из них общим кодом не считается (диспетчер операций, №160); имя сверить с CRM                            # для -TestScope changed: отчёт или хеш прошлого полного прогона этой ветки (№160)
     [switch]$KeepWork,                                    # не удалять рабочий каталог (логи 1С, отчеты анализатора)
     [switch]$ReuseReport,                                 # шаги а-д - из последнего отчета ветки с тем же хешем; заново - только отметки е
     [string]$Name = '',                                   # имя для отчета вместо ветки (например, шаг цепочки local/chain)
@@ -225,19 +226,21 @@ Step 'в. CheckModules и CheckConfig' ($cmOk -and $ccBlock.Count -eq 0) (($cm -
 # включается обратно. Модуль, который не инициализируется в локальной CRM (ссылается на объекты основной конфигурации,
 # которых в копии нет), исключается из прогона с записью в отчет; исключение модуля, измененного в ветке, - провал шага.
 # Общий код (№160): изменённый объект рабочего кода (общий модуль, отчёт, регистр, справочник, обработка), к которому
-# обращается рабочий код вне изменённых файлов запроса. Задет - после первой отправки нужен полный прогон (-TestScope all).
+# обращается рабочий код вне изменённых файлов запроса (кроме диспетчера операций -DispatcherModules). Задет - после первой
+# отправки нужен полный прогон (-TestScope unit, как у первого полного прогона).
 $workChanged = @($changed | Where-Object { $_ -like 'src/*' -and $_ -notlike 'src/extensions/Buh42_CRM_Tests/*' -and $_ -notlike 'src/extensions/YAXUNIT/*' })
 $workObjs = @($workChanged | Where-Object { $_ -match '/(CommonModules|Reports|InformationRegisters|Catalogs|DataProcessors)/([^/]+)/' } | ForEach-Object { $Matches[2] } | Sort-Object -Unique)
 $sharedObjs = New-Object Collections.ArrayList
 foreach ($o in $workObjs) {
     $users = @(& git -c core.quotepath=off -C $Worktree grep -l -F -e "$o." -- 'src/' ':!src/extensions/Buh42_CRM_Tests/' ':!src/extensions/YAXUNIT/' 2>$null |
-        Where-Object { $_ -like '*.bsl' -and $workChanged -notcontains $_ -and $_ -notmatch "/$([regex]::Escape($o))/" })
+        Where-Object { $_ -like '*.bsl' -and $workChanged -notcontains $_ -and $_ -notmatch "/$([regex]::Escape($o))/" } |
+        Where-Object { $u = $_; -not @($DispatcherModules | Where-Object { $u -match "/CommonModules/$([regex]::Escape($_))/" }).Count })
     if ($users.Count) { [void]$sharedObjs.Add("$o (вызывают вне запроса: $($users.Count))") }
 }
 $sharedText = if ($sharedObjs.Count) { "задет общий код: " + ($sharedObjs -join ', ') } else { 'общий код не задет' }
 if ($SkipTests) { Step 'г. Тесты YaXUnit' $false 'пропущены (-SkipTests)' }
 elseif ($TestScope -eq 'changed' -and ($sharedObjs.Count -or -not $FullRunDone.Trim())) {
-    Step 'г. Тесты YaXUnit' $false ("область changed не допускается: " + $(if (-not $FullRunDone.Trim()) { 'нет -FullRunDone (полный прогон этой ветки ещё не отмечен)' } else { $sharedText + ' - нужен -TestScope all' }) + " (№160)")
+    Step 'г. Тесты YaXUnit' $false ("область changed не допускается: " + $(if (-not $FullRunDone.Trim()) { 'нет -FullRunDone (полный прогон этой ветки ещё не отмечен)' } else { $sharedText + ' - нужен полный прогон -TestScope unit' }) + " (№160)")
 }
 else {
     $mask = if ($TestScope -eq 'unit') { 'Тест_Юнит_*.xml' } else { 'Тест_*.xml' }
