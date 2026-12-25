@@ -511,7 +511,54 @@ function Test-YoFromBase([string]$file, [string]$text) {
     }
     return $true
 }
-$longNstr = New-Object Collections.ArrayList
+# Операторы BSL (№179): строки склеиваются до «;» или ключевого слова (Тогда, Цикл, Иначе, Попытка, Исключение, Конец…);
+# литералы (и многострочные «|») заменены на "", комментарии убраны. Проверки ниже смотрят оператор, а не строку, -
+# иначе пропускают вызовы с аргументами на строках-продолжениях (д7 в !223, д6 «НСтр в СтрШаблон»).
+function Get-BslStatements([string[]]$L) {
+    $res = New-Object Collections.ArrayList; $buf = New-Object Text.StringBuilder; $st0 = -1; $inStr = $false
+    for ($k = 0; $k -lt $L.Count; $k++) {
+        $line = $L[$k]; $c = New-Object Text.StringBuilder; $i = 0
+        if ($inStr) { $j = $line.IndexOf('"'); if ($j -lt 0) { continue } ; $i = $j + 1; $inStr = $false }
+        while ($i -lt $line.Length) {
+            $ch = $line[$i]
+            if ($ch -eq '"') { $j = $line.IndexOf('"', $i + 1); while ($j -ge 0 -and $j + 1 -lt $line.Length -and $line[$j + 1] -eq '"') { $j = $line.IndexOf('"', $j + 2) }
+                [void]$c.Append('""'); if ($j -lt 0) { $inStr = $true; break }; $i = $j + 1; continue }
+            if ($ch -eq '/' -and $i + 1 -lt $line.Length -and $line[$i + 1] -eq '/') { break }
+            [void]$c.Append($ch); $i++
+        }
+        $code = $c.ToString()
+        if (-not $code.Trim()) { continue }
+        if ($st0 -lt 0) { $st0 = $k }
+        [void]$buf.Append(' ').Append($code)
+        if (-not $inStr -and ($code -match ';\s*$' -or $code -match '(?<![\wА-Яа-яЁё])(Тогда|Цикл|Иначе|Попытка|Исключение|Конец\w*)\s*$' -or
+                $code -match '^\s*(&|#)' -or $code -match '^\s*(Асинх\s+)?(Функция|Процедура)\s.*\)\s*(Экспорт)?\s*$')) {
+            [void]$res.Add([pscustomobject]@{ Start = $st0; End = $k; Code = $buf.ToString() }); [void]$buf.Clear(); $st0 = -1 }
+    }
+    if ($st0 -ge 0) { [void]$res.Add([pscustomobject]@{ Start = $st0; End = $L.Count - 1; Code = $buf.ToString() }) }
+    return $res
+}
+# Аргументы первого вызова $fn в тексте (скобки учитываются, литералы уже "").
+function Get-CallArgs([string]$code, [string]$fn) {
+    $m = [regex]::Match($code, "(?<![\wА-Яа-яЁё.])$fn\s*\("); if (-not $m.Success) { return @() }
+    $dep = 0; $ca = @(''); foreach ($ch in $code.Substring($m.Index + $m.Length).ToCharArray()) {
+        if ($ch -eq '(') { $dep++ } elseif ($ch -eq ')') { if ($dep -eq 0) { break }; $dep-- } elseif ($ch -eq ',' -and $dep -eq 0) { $ca += ''; continue }
+        $ca[-1] += $ch }
+    return $ca
+}
+# Многострочные операторы, задетые диффом (одно­строчные проверяются построчно выше и ниже).
+$multiStmts = New-Object Collections.ArrayList
+$addedByFile = @{}
+foreach ($a in $added) { if ($a[0] -like 'src/*.bsl' -and $a[0] -notlike 'src/extensions/YAXUNIT/*') {
+    if (-not $addedByFile.ContainsKey($a[0])) { $addedByFile[$a[0]] = New-Object 'Collections.Generic.HashSet[int]' }; [void]$addedByFile[$a[0]].Add([int]$a[1] - 1) } }
+foreach ($f in $addedByFile.Keys) {
+    $full = Join-Path $Worktree $f; if (-not (Test-Path -LiteralPath $full)) { continue }
+    foreach ($s in (Get-BslStatements ([IO.File]::ReadAllLines($full)))) {
+        if ($s.End -eq $s.Start) { continue }
+        $hit = $false; for ($k = $s.Start; $k -le $s.End; $k++) { if ($addedByFile[$f].Contains($k)) { $hit = $true; break } }
+        if ($hit) { [void]$multiStmts.Add([pscustomobject]@{ File = $f; Start = $s.Start + 1; End = $s.End + 1; Code = $s.Code }) }
+    }
+}
+$longNstr = New-Object Collections.ArrayList; $stmtWarn = New-Object Collections.ArrayList; $stmtD8 = New-Object Collections.ArrayList
 foreach ($a in $added) {
     if ($a[0] -notlike '*.bsl') { continue }
     $text = $a[2].TrimEnd("`r"); $where = "  - $($a[0]):$($a[1])"
@@ -584,6 +631,23 @@ foreach ($f in $launchFiles) {
         [void]$style.Add("  - $f запуск клиента 1С без «/AllowExecuteScheduledJobs -Off»")
     }
 }
+# Те же проверки по многострочным операторам (№179).
+$warn6Pre = @()
+foreach ($s in $multiStmts) {
+    $where = "  - $($s.File):$($s.Start) (оператор строк $($s.Start)-$($s.End))"; $c = $s.Code
+    # Уже найденное построчно в одной из строк оператора второй раз не пишется.
+    $lineHits = @(@($style) + @($warn6Pre) + @($plusWarn) | Where-Object { $_ -match "^  - $([regex]::Escape($s.File)):(\d+) " -and [int]$Matches[1] -ge $s.Start -and [int]$Matches[1] -le $s.End })
+    $seen = { param($msg) @($lineHits | Where-Object { $_ -like "*$msg*" }).Count -gt 0 }
+    if ($c -match '""\s*\+\s*[^\s"]' -or $c -match '[\wА-Яа-яЁё)\]]\s*\+\s*""') { if (-not (& $seen 'склейка текста с переменной')) { [void]$style.Add("$where склейка текста с переменной (нужен СтрШаблон)") } }
+    if ($c -match '""\s*\+\s*""' -and -not (& $seen 'склейка литералов')) { [void]$style.Add("$where склейка литералов через «+»") }
+    $sa = @(Get-CallArgs $c 'СтрШаблон'); if (@($sa | Select-Object -Skip 1 | Where-Object { $_ -match 'НСтр\s*\(' }).Count) { [void]$stmtWarn.Add("$where НСтр аргументом СтрШаблон: одно предложение собрано из нескольких НСтр? (№171)") }
+    $fa = @(Get-CallArgs $c 'СтрНайти'); if ($fa.Count -ge 4 -and $fa[3] -match '[+-]') { [void]$stmtWarn.Add("$where СтрНайти с позицией «$($fa[3].Trim())»: может быть 0 или больше длины? (№175)") }
+    if ($c -match '(?<![\wА-Яа-яЁё.])Лев\s*\([^;]*,\s*(\d{3,})\s*\)' -and [int]$Matches[1] -ge 100 -and $c -notmatch '(ТекстБезНомеров|ТекстОшибкиДляЖурнала|ТекстБезДлинныхЧисел|НачалоТекстаБезДлинныхЧисел)\s*\(') { [void]$stmtWarn.Add("$where обрезка Лев(..., $($Matches[1])) без маски номеров в операторе (О17)") }
+    if ($s.File -like 'src/extensions/Buh42_CRM_Tests/*') {
+        if ($c -match 'ОжидаетЧто\s*\(.*ВыгрузитьЖурналРегистрации') { [void]$stmtWarn.Add("$where выгрузка журнала в аргументах проверки - только в ветке сбоя (№167)") }
+        if ($c -match 'Пока\s.*Текущая(Универсальная)?Дата(Сеанса)?\s*\(') { [void]$stmtD8.Add("$where ожидание по времени в тесте - метка запуска и границы «до/после» вместо ожидания") }
+    }
+}
 $styleText = "нарушений: $($style.Count)"
 if ($style.Count) { $styleText += "`n" + (($style | Select-Object -First 40) -join "`n") }
 Step 'д2. Оформление' ($style.Count -eq 0) $styleText
@@ -648,7 +712,7 @@ Step 'д5. Размер запроса' $sizeOk $sizeText
 
 # --- (д6) предупреждения для ревью (№154): не блокируют, каждое разбирает итоговое ревью.
 $warn6 = New-Object Collections.ArrayList
-foreach ($w in $longNstr) { [void]$warn6.Add($w) }
+foreach ($w in @($longNstr) + @($stmtWarn)) { [void]$warn6.Add($w) }
 $sizeTestAdd = 0; $sizeTestDel = 0
 foreach ($l in (Invoke-GitText @('diff', '--numstat', $mb, '--', 'src/extensions/Buh42_CRM_Tests/'))) {
     $c = $l -split "`t"; if ($c.Count -ge 3 -and $c[2] -like '*.bsl' -and $c[0] -match '^\d+$') { $sizeTestAdd += [int]$c[0]; $sizeTestDel += [int]$c[1] }
@@ -659,6 +723,7 @@ foreach ($f in (Invoke-GitText @('ls-files', '--others', '--exclude-standard', '
 $sizeTest = $sizeTestAdd + $sizeTestDel
 if ($size -gt 0 -and $sizeTest -gt 3 * $size) { [void]$warn6.Add("  - тестов $sizeTest строк, втрое больше кода ($size): что можно удалить, не потеряв критериев (О1)") }
 $newExports = New-Object Collections.ArrayList; $d8 = New-Object Collections.ArrayList
+foreach ($w in $stmtD8) { [void]$d8.Add($w) }
 foreach ($a in $added) {
     # (д8, №171) Журнал регистрации в тестах читается только общим помощником модуля ТестыMCP (свой сеанс, прирост «после минус до»):
     # прямой вызов в другом модуле тестов засчитывает чужие записи (!223, !236).
