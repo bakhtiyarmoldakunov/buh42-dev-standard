@@ -48,7 +48,11 @@ function Run-V8([string[]]$a, [string]$log, [int]$timeoutSec = 1800) {
 }
 $Steps = [ordered]@{}
 $script:AllFailures = @()
-function Step([string]$name, [bool]$ok, [string]$text) { $Steps[$name] = [pscustomobject]@{ Ok = $ok; Text = $text } }
+# NotRun - «не запускался локально» (не «упал»): итог не блокирует, только для шага «ж» (№51, №147); любой другой шаг
+# с NotRun и любой упавший шаг итог «готово» не дают.
+function Step([string]$name, [bool]$ok, [string]$text, [switch]$NotRun) { $Steps[$name] = [pscustomobject]@{ Ok = $ok; Text = $text; NotRun = [bool]$NotRun } }
+function Test-StepBlocks($s, [string]$name) { -not $s.Ok -and -not ($s.NotRun -and $name -like 'ж.*') }
+function Get-StepMark($s, [string]$name) { if ($s.Ok) { 'пройден' } elseif (-not (Test-StepBlocks $s $name)) { 'не запускался локально (не блокирует, №51)' } else { 'НЕ пройден' } }
 
 # --- (а) файлы: изменения рабочей копии относительно базы, включая незакоммиченные и новые
 $branch = (Invoke-GitText @('rev-parse', '--abbrev-ref', 'HEAD')) -join ''
@@ -603,7 +607,7 @@ foreach ($i in $integ) {
     $mf = Join-Path $i.DirectoryName "$($i.BaseName)\Ext\Module.bsl"
     if ((Test-Path $mf) -and ($objNames | Where-Object { Select-String -LiteralPath $mf -SimpleMatch -Quiet -Pattern ($_ + '.') })) { $touch++ }
 }
-Step 'ж. Интеграционные тесты' $false ("не запускались локально: модулей $($integ.Count), из них обращаются к измененным объектам $touch. " +
+Step 'ж. Интеграционные тесты' $false -NotRun ("не запускались локально: модулей $($integ.Count), из них обращаются к измененным объектам $touch. " +
     'Причина: локальная CRM - копия прода; полный набор идет только на тестовой базе, собранной из ветки, как на CI.')
 
 # --- (е) тест, падающий на старом коде, и независимое ревью - отметки человека/агента
@@ -624,7 +628,7 @@ if ($MutationTable) {
         # Строка порчи: первая ячейка «путь.bsl:N». Выжившая: нет имени теста в последней ячейке («нет», «-», пусто) или слова «выжил», «не упал», «прошёл».
         $rows = @($mt | Where-Object { $_ -match '^\s*\|\s*[^|\s]+\.bsl:\d+\s*\|' })
         $alive = @($rows | Where-Object { $c = @(($_.Trim().Trim('|')) -split '\|'); $last = $c[$c.Count - 1].Trim()
-            $c.Count -lt 3 -or $last -match '^(|нет|-|—|–)$' -or $_ -match 'выжил|не упал|прош[её]л|survived' })
+            $c.Count -lt 3 -or $last -match '^(|нет|-|—|–)$' -or $_ -match '(?i)выжил|прош[её]л|survived|alive|passed|не\s*(упал|упад|пада|рон|лов|сраб|замет)' })
         $hashOk = ($mt -join "`n") -match ('@' + $StateHash.Substring(0, 8))
         $mtOk = $hashOk -and $rows.Count -gt 0 -and $alive.Count -eq 0
         $mtText = "файл: $MutationTable; строк порчи: $($rows.Count); выжило: $($alive.Count); метка состояния @$($StateHash.Substring(0, 8)): $(if ($hashOk) { 'есть' } else { 'НЕТ (таблица снята на другом состоянии или без метки)' })" +
@@ -656,22 +660,22 @@ if ($CoverageXml) {
 Step 'е5. Покрытие' $cvOk $cvText
 
 # --- отчет
-$ready = -not ($Steps.Values | Where-Object { -not $_.Ok })
+$ready = -not ($Steps.Keys | Where-Object { Test-StepBlocks $Steps[$_] $_ })
 $date = Get-Date -Format 'yyyy-MM-dd_HHmm'
 $file = Join-Path $Reports "$safeBranch-$date.md"
 $md = @("# Проверка до коммита: $branch", '', "- Рабочая копия: $Worktree", "- База: $Base", "- Дата: $(Get-Date -Format 'yyyy-MM-dd HH:mm')",
     "- Хеш состояния: $StateHash", "- BSL LS: $(Split-Path $BslJar -Leaf), правила - $(Split-Path $BslRules -Leaf) рядом со скриптом (пределы параметров метода 7 и 3 со значениями по умолчанию), остальное по умолчанию",
     "- Итог: **$(if ($ready) { 'готово к коммиту' } else { 'не готово' })**", '', '| Шаг | Результат |', '|---|---|')
-foreach ($k in $Steps.Keys) { $md += "| $k | $(if ($Steps[$k].Ok) { 'пройден' } else { 'НЕ пройден' }) |" }
+foreach ($k in $Steps.Keys) { $md += "| $k | $(Get-StepMark $Steps[$k] $k) |" }
 $md += ''
 foreach ($k in $Steps.Keys) { $md += "## $k"; $md += ''; $md += $Steps[$k].Text; $md += '' }
 [IO.File]::WriteAllLines($file, $md, $Utf8)
 # Шаги в JSON - для -ReuseReport (тот же хеш - шаги а-д не повторяются).
-$stepsJson = @($Steps.Keys | ForEach-Object { @{ Name = $_; Ok = $Steps[$_].Ok; Text = $Steps[$_].Text } })
+$stepsJson = @($Steps.Keys | ForEach-Object { @{ Name = $_; Ok = $Steps[$_].Ok; NotRun = $Steps[$_].NotRun; Text = $Steps[$_].Text } })
 [IO.File]::WriteAllText(($file -replace '[.]md$', '.json'), (@{ Hash = $StateHash; Base = $Base; Report = (Split-Path $file -Leaf); Steps = $stepsJson
     Failures = @($script:AllFailures) } | ConvertTo-Json -Depth 5), $Utf8)
 if ($KeepWork) { "work=$Work" } else { Remove-Item -Recurse -Force -LiteralPath $Work -ErrorAction SilentlyContinue }
 "report=$file"
 "hash=$StateHash"
 "ready=$ready"
-foreach ($k in $Steps.Keys) { "$k=$(if ($Steps[$k].Ok) { 'ok' } else { 'FAIL' })" }
+foreach ($k in $Steps.Keys) { "$k=$(if ($Steps[$k].Ok) { 'ok' } elseif (-not (Test-StepBlocks $Steps[$k] $k)) { 'notrun' } else { 'FAIL' })" }
