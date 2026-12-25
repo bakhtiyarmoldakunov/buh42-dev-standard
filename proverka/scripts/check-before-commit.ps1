@@ -12,7 +12,8 @@
     [string]$Name = '',                                   # имя для отчета вместо ветки (например, шаг цепочки local/chain)
     [string]$MutationTable = '',                          # таблица порчи строк (файл): строки «| файл:строка | что заменено | какой тест упал |» и метка @<8 знаков хеша состояния>
     [string]$CoverageXml = '',                            # genericCoverage XML от run-cov.ps1, снятый на этом состоянии; проверяется coverage-check.ps1
-    [string]$SizeApproved = '',                           # согласие пользователя на запрос больше 400 строк: «где и когда сказал» (№151)
+    [string]$SizeApproved = '',
+    [string]$SizeBase = '',                               # база только для шага д5 (ветка поверх неслитого запроса - его ветка); пусто - $Base                           # согласие пользователя на запрос больше 400 строк: «где и когда сказал» (№151)
     [string]$CoverageExceptions = ''                      # исключения покрытия (шаг 4 порядка): «файл:строка - причина; ...», каждая непокрытая строка должна быть названа
 )
 # Локальная проверка рабочей копии до коммита: файлы, BSL LS, CheckModules/CheckConfig, YaXUnit, запрещенное в диффе,
@@ -486,8 +487,9 @@ Step 'д4. Версии конфигурации и расширений' ($verB
 # с базой, без тестового Buh42_CRM_Tests и стороннего YAXUNIT, вместе с неотслеживаемыми файлами. Больше 400 - только
 # с отметкой -SizeApproved (где и когда пользователь согласился), иначе запрос делится на итерации.
 $sizeLimit = 400
-$mb = (& git -c core.quotepath=off -C $Worktree merge-base HEAD $Base 2>$null) -join ''
-if (-not $mb) { $mb = $Base }
+$sizeRef = if ($SizeBase.Trim()) { $SizeBase.Trim() } else { $Base }
+$mb = (& git -c core.quotepath=off -C $Worktree merge-base HEAD $sizeRef 2>$null) -join ''
+if (-not $mb) { $mb = $sizeRef }
 $sizeAdd = 0; $sizeDel = 0
 foreach ($l in (Invoke-GitText @('diff', '--numstat', $mb, '--', 'src/', ':!src/extensions/Buh42_CRM_Tests/', ':!src/extensions/YAXUNIT/'))) {
     $c = $l -split "`t"
@@ -500,7 +502,7 @@ foreach ($f in (Invoke-GitText @('ls-files', '--others', '--exclude-standard', '
 }
 $size = $sizeAdd + $sizeDel
 $sizeOk = $size -le $sizeLimit -or [bool]$SizeApproved.Trim()
-$sizeText = "строк рабочего кода: $size (+$sizeAdd/-$sizeDel) от точки ветвления $($mb.Substring(0, [Math]::Min(8, $mb.Length))), предел $sizeLimit" +
+$sizeText = "строк рабочего кода: $size (+$sizeAdd/-$sizeDel) от точки ветвления с $sizeRef $($mb.Substring(0, [Math]::Min(8, $mb.Length))), предел $sizeLimit" +
     $(if ($size -gt $sizeLimit) { if ($SizeApproved.Trim()) { "; больше предела с согласия пользователя: $SizeApproved" } else { '; БОЛЬШЕ ПРЕДЕЛА - делить на итерации или -SizeApproved с согласием пользователя (№150)' } } else { '' })
 Step 'д5. Размер запроса' $sizeOk $sizeText
 
