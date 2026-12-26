@@ -59,5 +59,23 @@ foreach ($f in $files) {
     }
 }
 Check ("@() вокруг функции со списком одним объектом: " + ($(if ($bad3.Count) { $bad3 -join ', ' } else { 'нет' }))) ($bad3.Count -eq 0)
+# (4) №210: аргумент внешней команды (git, powershell, pwsh, 1cv8, ibcmd; cmd /c разбирает строку сам - не проверяется) со знаком " внутри строки - Windows PowerShell 5.1
+# портит такие кавычки (№209: «&Вместо("Имя")» в git grep). Законный случай - меткой «# 5.1-кавычки: <почему>» на строке.
+$native = @('git', 'git.exe', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe', '1cv8', '1cv8.exe', 'ibcmd', 'ibcmd.exe')
+$bad4 = @()
+foreach ($f in $files) {
+    $ast = $asts[$f.FullName]; $src4 = [IO.File]::ReadAllLines($f.FullName)
+    foreach ($c in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+        if ($native -notcontains "$($c.GetCommandName())".ToLower()) { continue }
+        foreach ($el in @($c.CommandElements | Select-Object -Skip 1)) {
+            if (($el -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $el -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) -and "$($el.Value)".Contains('"') -and
+                $src4[$el.Extent.StartLineNumber - 1] -notmatch '#\s*5\.1-кавычки:\s*\S') { $bad4 += "$($f.Name):$($el.Extent.StartLineNumber)" } }
+    }
+}
+Check ("кавычки внутри аргумента внешней команды (5.1): " + ($(if ($bad4.Count) { $bad4 -join ', ' } else { 'нет' }))) ($bad4.Count -eq 0)
+# сама проверка ловит прежний вид №208
+$probe = [System.Management.Automation.Language.Parser]::ParseInput('& git -C $W grep -l -F -e "&Вместо(`"$x`")" -- t', [ref]$null, [ref]$null)
+$pc = @($probe.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))[0]
+Check 'проверка кавычек ловит прежний вид №208' (@($pc.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.ExpandableStringExpressionAst] -and "$($_.Value)".Contains('"') }).Count -eq 1)
 if ($fail) { exit 1 }
 'все проверки прошли'
