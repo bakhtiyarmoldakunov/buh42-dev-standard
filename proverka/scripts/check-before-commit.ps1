@@ -1120,7 +1120,7 @@ if ($azOk -and ($ReviewRounds.Count -or (($revRound -ge 2 -or $azAsk.Count) -and
     $revBad = Test-AzReviewRounds $ReviewRounds $Worktree $azTestText $FeatureJournal
     # Опасные сочетания из описи (д6 «право», «источник текста») - ответ ревьюера по каждой строке в отчётах кругов.
     $roundText = (@($ReviewRounds | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-Content -LiteralPath $_ -Raw -Encoding UTF8 }) -join "`n")
-    foreach ($aw in $azAsk) { if ($aw -match '^\s*-\s*([^\s]+:\d+)' -and $roundText -notmatch [regex]::Escape($Matches[1])) { [void]$revBad.Add("  - нет ответа ревьюера по строке описи $($Matches[1]) (д6, №186)") } }
+    foreach ($aw in $azAsk) { if ($aw -match '^\s*-\s*([^\s]+:\d+)' -and $roundText -notmatch ([regex]::Escape($Matches[1]) + '(?!\d)')) { [void]$revBad.Add("  - нет ответа ревьюера по строке описи $($Matches[1]) (д6, №186)") } }
     if ($revBad.Count) { $revOk = $false; $revText += "`nнаходки не закрыты (№186):`n" + ($revBad -join "`n") } elseif ($ReviewRounds.Count) { $revText += "`nзакрытие находок по $($ReviewRounds.Count) отчётам: все закрыты" }
 }
 Step 'е2. Независимое ревью' $revOk $revText
