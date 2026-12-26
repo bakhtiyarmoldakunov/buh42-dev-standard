@@ -256,6 +256,25 @@ else {
         }
     }
     # <б-задетые-конец>
+    # <сложность-старая-начало>
+    # №205 (!237): сложность метода, который правка трогает, бывшая выше предела и до правки, новой не считается (число в тексте
+    # заменено на #) и не разбиралась. Такой метод - вопрос ревьюеру: исправить или ответить в е2.
+    $cxOld = New-Object Collections.ArrayList
+    if ($diag.ContainsKey('new')) {
+        foreach ($k in @($diag['new'].Keys | Where-Object { $_ -match '\|(CognitiveComplexity|CyclomaticComplexity)\|' })) {
+            $cf = $k.Split('|')[0]; $tk = $touchB[$cf]
+            if (-not $tk -or $cf -like 'src/extensions/Buh42_CRM_Tests/*') { continue }
+            $cfull = Join-Path $Worktree $cf; if (-not (Test-Path -LiteralPath $cfull)) { continue }
+            $cl = [IO.File]::ReadAllLines($cfull)
+            foreach ($it in @($diag['new'][$k])) {
+                if (@($new | Where-Object { $_.File -eq $cf -and $_.Line -eq $it.Line -and $_.Code -eq $it.Code }).Count) { continue }
+                $ce = [int]$it.Line; while ($ce -lt $cl.Count -and $cl[$ce - 1] -notmatch '^\s*Конец(Функции|Процедуры)') { $ce++ }
+                $hit = $false; for ($q = [int]$it.Line; $q -le $ce; $q++) { if ($tk.Contains($q)) { $hit = $true; break } }
+                if ($hit) { [void]$cxOld.Add("  - ${cf}:$($it.Line) $($it.Code): сложность выше предела была и до правки, метод задет - ответ ревьюера обязателен - исправить или «не ошибка: почему» (№205)") }
+            }
+        }
+    }
+    # <сложность-старая-конец>
     # Блокируют существенные правила (ошибки, сложность, запросы в цикле, неиспользуемое, исключения, привилегированный
     # режим, области, журнал); оформление и документирование - в отчете, но не блокируют. В тестах синтетические
     # «секреты» (UsingHardcodeSecretInformation) - не блокируют. Форма без Form.xml рядом: реквизиты формы анализатор
@@ -272,6 +291,7 @@ else {
         'QueryNestedFieldsByDot', 'MissingTempStorageDeletion', 'UnusedLocalMethod', 'UsingCancelParameter')
     # №200: в тестах вложенные поля через точку и РольДоступна - не вопрос ревьюеру (данные теста, роль проверяет сам тест).
     $script:bslAsk = @($new | Where-Object { $_.Code -in $answerRequired -and -not ($_.Code -in @('QueryNestedFieldsByDot', 'IsInRoleMethod') -and $_.File -like 'src/extensions/Buh42_CRM_Tests/*') } | Sort-Object File, Line | ForEach-Object { "  - $($_.File):$($_.Line) $($_.Code): ответ ревьюера обязателен - исправить или «не ошибка: почему» (№187)" })
+    $script:bslAsk = @($script:bslAsk) + @($cxOld)
     $blocking = @($new | Where-Object { ($_.Code -in $substantial -or ($_.Severity -eq 'Error')) -and $_.Code -notin $answerRequired -and
         -not ($_.Code -eq 'UsingHardcodeSecretInformation' -and $_.File -like 'src/extensions/Buh42_CRM_Tests/*') -and
         -not ($_.Code -eq 'UnusedLocalVariable' -and $_.File -like '*/Form/Module.bsl') })
@@ -960,6 +980,27 @@ Step 'д5. Размер запроса' $sizeOk $sizeText
 # --- (д6) предупреждения для ревью (№154): не блокируют, каждое разбирает итоговое ревью.
 $warn6 = New-Object Collections.ArrayList
 foreach ($w in @($stmtWarn)) { [void]$warn6.Add($w) }   # №200: длинная строка с одним НСтр (17а) разрешена - не предупреждение
+# <комм-имена-начало>
+# №205 (!237): после разреза цепочки, переноса или переименования шапки и комментарии остались от всей цепочки. Добавленный
+# комментарий рабочего кода, который называет имя (СоставноеСлово), которого нет ни в одной строке кода src (вне комментариев),
+# - предупреждение: шапка и комментарии сверены с этой частью?
+$cmCand = [ordered]@{}
+foreach ($a in $added) {
+    if ($a[0] -notlike 'src/*.bsl' -or $a[0] -like 'src/extensions/Buh42_CRM_Tests/*' -or $a[0] -like 'src/extensions/YAXUNIT/*') { continue }
+    $ci = $a[2].IndexOf('//'); if ($ci -lt 0) { continue }
+    foreach ($m in [regex]::Matches($a[2].Substring($ci), '(?<![\wА-Яа-яЁё])[А-ЯЁ][а-яё0-9]+(?:[А-ЯЁ][а-яё0-9]+)+(?![\wА-Яа-яЁё])')) {
+        if (-not $cmCand.Contains($m.Value)) { $cmCand[$m.Value] = "$($a[0]):$($a[1])" } }
+}
+if ($cmCand.Count) {
+    $ga = @('-c', 'core.quotepath=off', '-C', $Worktree, 'grep', '-h', '-w', '-F', '--untracked'); foreach ($w in $cmCand.Keys) { $ga += @('-e', $w) }
+    $cmSeen = New-Object 'Collections.Generic.HashSet[string]'
+    foreach ($gl in @(& git @ga -- 'src/*.bsl' 2>$null)) {
+        $gc = "$gl"; $gp = $gc.IndexOf('//'); if ($gp -ge 0) { $gc = $gc.Substring(0, $gp) }
+        foreach ($m in [regex]::Matches($gc, '[\wА-Яа-яЁё]+')) { [void]$cmSeen.Add($m.Value) } }
+    foreach ($w in @($cmCand.Keys)) { if (-not $cmSeen.Contains($w)) {
+        [void]$warn6.Add("  - $($cmCand[$w]) комментарий называет $w, в коде его нет: после разреза, переноса или переименования шапка, комментарии и описание сверены с этой частью? (№205)") } }
+}
+# <комм-имена-конец>
 $sizeTestAdd = 0; $sizeTestDel = 0
 foreach ($l in (Invoke-GitText @('diff', '--numstat', $mb, '--', 'src/extensions/Buh42_CRM_Tests/'))) {
     $c = $l -split "`t"; if ($c.Count -ge 3 -and $c[2] -like '*.bsl' -and $c[0] -match '^\d+$') { $sizeTestAdd += [int]$c[0]; $sizeTestDel += [int]$c[1] }
@@ -1383,7 +1424,13 @@ if ($MutationTable) {
         $hashOk = ($mt -join "`n") -match ('@' + $StateHash.Substring(0, 8))
         # Признаки сложных условий (№186, мера А3): у нового условия из k признаков - k строк порчи на его строках, сверх предела 7.
         $condBad = if ($azConds.Count) { Test-AzConditionRows $azConds $rows } else { New-Object Collections.ArrayList }
-        $condBlock = -not $OldBranch186
+        # <повтор-отправки-начало>
+        # №205 (!237): повторная отправка - ветка уже есть на origin (пуш только вместе с запросом, №144). Клетки условий и строки
+        # порчи не на задетых строках блокируют и у ветки до №186: условия всего диффа запроса от базы, а не последней правки.
+        & git -C $Worktree rev-parse --verify --quiet "refs/remotes/origin/$branch" 2>$null | Out-Null
+        $resend = [bool]$branch -and $branch -ne 'HEAD' -and $LASTEXITCODE -eq 0
+        $condBlock = -not $OldBranch186 -or $resend
+        # <повтор-отправки-конец>
         # <порча-сдвиг-начало>
         # №200 (повтор !223, !233, !237, !238: таблица от прежнего состояния кода): строка порчи указывает на строку кода (не пустую,
         # не комментарий) в методе, который запрос задел сейчас; иначе таблица снята с другого кода - метка хеша без новой серии не спасает.
@@ -1405,7 +1452,8 @@ if ($MutationTable) {
             $(if ($alive.Count) { "`n" + (($alive | Select-Object -First 20) -join "`n") } else { '' }) +
             $(if ($harmBad.Count) { "`nбезвредная порча без разбора всех мест вызова (№182):`n" + ($harmBad -join "`n") } else { '' }) +
             $(if ($staleRows.Count) { "`nстроки порчи не на задетых строках - таблица от другого состояния кода (№200)$(if (-not $condBlock) { ', ветка до проверки - не блокирует' }):`n" + (@($staleRows | Select-Object -First 20) -join "`n") } else { '' }) +
-            $(if ($condBad.Count) { "`nусловия без порчи каждого признака (№186)$(if (-not $condBlock) { ', ветка до проверки - не блокирует' }):`n" + ($condBad -join "`n") } else { '' })
+            $(if ($condBad.Count) { "`nусловия без порчи каждого признака (№186)$(if (-not $condBlock) { ', ветка до проверки - не блокирует' }):`n" + ($condBad -join "`n") } else { '' }) +
+            $(if ($resend -and $OldBranch186) { "`nповторная отправка: условия всего запроса от базы блокируют и у ветки до №186 (№205); строки прошлой серии на неизменённых строках переносятся в таблицу" } else { '' })
     }
 }
 Step 'е4. Порча строк' $mtOk $mtText
@@ -1424,10 +1472,24 @@ if ($CoverageXml) {
         $miss = if ($i -ge 0 -and $i -lt $cvOut.Count - 1) { @($cvOut[($i + 1)..($cvOut.Count - 1)] | Where-Object { $_ }) } else { @() }
         $exc = @($CoverageExceptions -split ';' | ForEach-Object { ($_.Trim() -split '\s')[0] } | Where-Object { $_ })
         $notExcused = @($miss | Where-Object { $exc -notcontains $_ })
-        $cvOk = $cvCode -eq 0 -or ($cvCode -eq 1 -and $miss.Count -gt 0 -and $notExcused.Count -eq 0)
+        # <покрытие-недостижимое-начало>
+        # №205 (!237): недостижимый код удаляется, в исключения покрытия не принимается.
+        # Закрывающая строка блока (Конец…) после безусловного Возврат - разрешённый вид (шаг 4-5), её причина может звать её недостижимой.
+        $cvUnreach = @($CoverageExceptions -split ';' | Where-Object { $_ -match '(?i)недостиж|не\s+достиж|unreachable|никогда\s+не\s+(выполн|исполн)|не\s+выполняется' } | ForEach-Object { $_.Trim() } | Where-Object {
+            $ue = ($_ -split '\s')[0]; $um = [regex]::Match($ue, '^(.+):(\d+)$'); $uf = if ($um.Success) { Join-Path $Worktree $um.Groups[1].Value } else { '' }
+            $uok = $false
+            if ($uf -and (Test-Path -LiteralPath $uf)) {
+                $ul = [IO.File]::ReadAllLines($uf); $ui = [int]$um.Groups[2].Value - 1
+                if ($ui -ge 1 -and $ui -lt $ul.Count -and $ul[$ui] -match '^\s*(Конец[А-Яа-я]*|End[A-Za-z]*)\b') {
+                    $up = $ui - 1; while ($up -ge 0 -and $ul[$up] -match '^\s*($|//)') { $up-- }
+                    $uok = $up -ge 0 -and $ul[$up] -match '^\s*(Возврат|Return)\b' } }
+            -not $uok })
+        # <покрытие-недостижимое-конец>
+        $cvOk = ($cvCode -eq 0 -or ($cvCode -eq 1 -and $miss.Count -gt 0 -and $notExcused.Count -eq 0)) -and $cvUnreach.Count -eq 0
         $cvText = "код coverage-check: $cvCode; непокрыто: $($miss.Count), без исключения: $($notExcused.Count)`n" + (($cvOut | Select-Object -First 3) -join "`n") +
             $(if ($notExcused.Count) { "`nбез исключения:`n" + (($notExcused | Select-Object -First 30 | ForEach-Object { "  - $_" }) -join "`n") } else { '' }) +
-            $(if ($miss.Count -and $CoverageExceptions) { "`nисключения: $CoverageExceptions" } else { '' })
+            $(if ($miss.Count -and $CoverageExceptions) { "`nисключения: $CoverageExceptions" } else { '' }) +
+            $(if ($cvUnreach.Count) { "`nнедостижимый код в исключениях - удалить его, а не исключать (№205):`n" + (($cvUnreach | ForEach-Object { "  - $_" }) -join "`n") } else { '' })
     }
 }
 Step 'е5. Покрытие' $cvOk $cvText
