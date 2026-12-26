@@ -1065,7 +1065,12 @@ if (Test-Path -LiteralPath $azFile) {
     $bslAskD = @($script:bslAsk | Where-Object { -not ($_ -match '^\s*-\s*(\S+:\d+) UnusedLocalMethod' -and $azUnusedAt -contains $Matches[1]) })
     # <дубль-конец>
     $azConds = Get-AzConditions $Worktree $addedByFile   # ArrayList: без @(), иначе массив из одного списка
-    $azCells = @(Get-AzCellAsks $azConds $azInv.Rows) + @(Get-AzInterceptAsks $Worktree $addedByFile)   # №201: клетки - ответ отдельного проверяющего клеток
+    # <клетки-сбор-начало>
+    # №203: функции отдают список одним объектом («return , $список»); @(вызов) дал бы массив из самого списка, и в д6 вышло бы
+    # «System.Collections.ArrayList» - сначала в переменную, потом @(переменная).
+    $azC1 = Get-AzCellAsks $azConds $azInv.Rows; $azC2 = Get-AzInterceptAsks $Worktree $addedByFile
+    $azCells = @($azC1) + @($azC2)   # №201: клетки - ответ отдельного проверяющего клеток
+    # <клетки-сбор-конец>
     $azAsk = @($azInv.Ask) + @($azStd) + @($bslAskD) + @($azCells); foreach ($azx in $azAsk) { [void]$warn6.Add($azx) }
     $azOk = $true
 }
@@ -1341,8 +1346,8 @@ if ($azOk -and ($ReviewRounds.Count -or (($revRound -ge 2 -or $azAsk.Count) -and
         $need = [int]([regex]::Match($aw, ': (\d+) клеток').Groups[1].Value); $plc = [regex]::Match($aw, '^\s*-\s*([^\s]+:\d+)').Groups[1].Value; $pl = [regex]::Escape($plc) + '(?!\d)'
         $got = @($rtLines | Where-Object { $_ -match $pl }).Count
         if ($got -gt 0 -and $got -lt $need) { [void]$revBad.Add("  - клетки ${plc}: строк ответа $got, клеток $need (по строке на клетку, №201)") } }
-    # <клетки-е2-конец>
     foreach ($aw in $azAsk) { if ($aw -match '^\s*-\s*([^\s]+:\d+)' -and $roundText -notmatch ([regex]::Escape($Matches[1]) + '(?!\d)')) { [void]$revBad.Add("  - нет ответа ревьюера по строке описи $($Matches[1]) (д6, №186)") } }
+    # <клетки-е2-конец>
     if ($revBad.Count) { $revOk = $false; $revText += "`nнаходки не закрыты (№186):`n" + ($revBad -join "`n") } elseif ($ReviewRounds.Count) { $revText += "`nзакрытие находок по $($ReviewRounds.Count) отчётам: все закрыты" }
 }
 Step 'е2. Независимое ревью' $revOk $revText

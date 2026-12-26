@@ -201,6 +201,22 @@ Check 'клетки входа экспортной с параметрами (�
 $ia = (Get-AzInterceptAsks $wt $abfK) -join "`n"
 Check 'перехват: объект, метод и контекст модуля' ($ia -match 'Tests/CommonModules/К1/Ext/Module\.bsl:1 перехват &Вместо\("Отбор"\) объекта CommonModules/К1/Module; контекст модуля: ExternalConnection, Server')
 Check 'незадетый перехват - без строки' ($ia -notmatch 'Старое')
+# №203: сбор строк клеток в check-before-commit - сами строки, а не список (в д6 печаталось «System.Collections.ArrayList»)
+$bC = [regex]::Match($src, '(?s)# <клетки-сбор-начало>[^\r\n]*\r?\n(.*?)# <клетки-сбор-конец>').Groups[1].Value
+Check 'блок сбора клеток найден' ([bool]$bC.Trim())
+$Worktree = $wt; $addedByFile = $abfK; $azConds = Get-AzConditions $wt $abfK; $azInv = Get-AzInventory $wt $abfK
+. ([scriptblock]::Create($bC))
+$printed = (@($azCells) | ForEach-Object { "$_" }) -join "`n"
+Check 'клетки в д6 - строки с местом, не «System.Collections.ArrayList»' (@($azCells | Where-Object { $_ -isnot [string] }).Count -eq 0 -and $printed -notmatch 'System\.Collections' -and
+    $printed -match 'К1/Ext/Module\.bsl:2 клетки условия' -and $printed -match 'перехват &Вместо')
+# №203: е2 на собранных строках: без отчёта кругов каждое место клеток и перехвата названо «нет ответа» (раньше список молча проходил)
+$bE = [regex]::Match($src, '(?s)# <клетки-е2-начало>[^\r\n]*\r?\n(.*?)# <клетки-е2-конец>').Groups[1].Value
+& {
+    $azAsk = @($azCells); $roundText = '| нет ответов |'; $revBad = New-Object Collections.ArrayList
+    . ([scriptblock]::Create($bE))
+    $rb = $revBad -join "`n"
+    Check 'е2: место клеток и перехвата без ответа - названо' ($rb -match 'нет ответа ревьюера по строке описи src/configuration/CommonModules/К1/Ext/Module\.bsl:2' -and $rb -match 'Tests/CommonModules/К1/Ext/Module\.bsl:1')
+}
 $c2 = 'src/configuration/CommonModules/К2/Ext/Module.bsl'
 Put $c2 @('Функция А(Х) Экспорт', '	Если Х = 1 ИЛИ Х = 2 Тогда', '	КонецЕсли;', '	Возврат 1;', 'КонецФункции')
 $tm = 'src/extensions/Buh42_CRM_Tests/Catalogs/Аккаунты/Ext/ManagerModule.bsl'

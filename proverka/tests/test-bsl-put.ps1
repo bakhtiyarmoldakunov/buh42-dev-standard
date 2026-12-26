@@ -41,5 +41,23 @@ foreach ($f in $files) {
     }
 }
 Check ("Count у конвейера без @(): " + ($(if ($bad.Count) { $bad -join ', ' } else { 'нет' }))) ($bad.Count -eq 0)
+# (3) №203: @(Функция) у функции, которая отдаёт список одним объектом («return , $x»), - массив из одного списка
+# (в д6 печаталось «System.Collections.ArrayList»). Такую функцию - в переменную, потом @(переменная).
+$bad3 = @()
+$asts = @{}; foreach ($f in $files) { $t = $null; $e = $null; $asts[$f.FullName] = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$t, [ref]$e) }
+$wrapFns = New-Object 'Collections.Generic.HashSet[string]'
+foreach ($ast in $asts.Values) {
+    foreach ($fd in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+        if ($fd.Body.Extent.Text -match '(?m)^\s*return\s*,\s*\$') { [void]$wrapFns.Add($fd.Name.ToLower()) } } }
+foreach ($f in $files) {
+    $ast = $asts[$f.FullName]
+    foreach ($ae in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.ArrayExpressionAst] }, $true)) {
+        $st = @($ae.SubExpression.Statements)
+        if ($st.Count -ne 1 -or $st[0] -isnot [System.Management.Automation.Language.PipelineAst] -or $st[0].PipelineElements.Count -ne 1) { continue }
+        $c = $st[0].PipelineElements[0]
+        if ($c -is [System.Management.Automation.Language.CommandAst] -and $wrapFns.Contains("$($c.GetCommandName())".ToLower())) { $bad3 += "$($f.Name):$($ae.Extent.StartLineNumber) @($($c.GetCommandName()))" }
+    }
+}
+Check ("@() вокруг функции со списком одним объектом: " + ($(if ($bad3.Count) { $bad3 -join ', ' } else { 'нет' }))) ($bad3.Count -eq 0)
 if ($fail) { exit 1 }
 'все проверки прошли'
