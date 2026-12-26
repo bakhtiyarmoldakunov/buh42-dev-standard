@@ -228,7 +228,7 @@ else {
                     $msg = if ($d.code -eq 'NumberOfParams') { $d.message } else { $d.message -replace '\d+', '#' }
                     $key = "$rel|$($d.code)|$msg"
                     if (-not $diag[$kind].ContainsKey($key)) { $diag[$kind][$key] = New-Object Collections.ArrayList }
-                    [void]$diag[$kind][$key].Add([pscustomobject]@{ Line = $d.range.start.line + 1; Severity = $d.severity; Code = $d.code })
+                    [void]$diag[$kind][$key].Add([pscustomobject]@{ Line = $d.range.start.line + 1; Severity = $d.severity; Code = $d.code; Msg = $d.message })
                 }
             }
         } else { $bslOk = $false }
@@ -240,7 +240,7 @@ else {
         foreach ($k in $diag['new'].Keys) {
             $was = if ($diag['old'] -and $diag['old'].ContainsKey($k)) { $diag['old'][$k].Count } else { 0 }
             $items = @($diag['new'][$k] | Sort-Object Line)   # №189: без @() одиночное замечание в PowerShell 5.1 без Count - терялось
-            if ($items.Count -gt $was) { $items | Select-Object -Skip $was | ForEach-Object { [void]$new.Add([pscustomobject]@{ File = $k.Split('|')[0]; Line = $_.Line; Code = $_.Code; Severity = $_.Severity }) } }
+            if ($items.Count -gt $was) { $items | Select-Object -Skip $was | ForEach-Object { [void]$new.Add([pscustomobject]@{ File = $k.Split('|')[0]; Line = $_.Line; Code = $_.Code; Severity = $_.Severity; Msg = $_.Msg }) } }
         }
     }
     # Блокируют существенные правила (ошибки, сложность, запросы в цикле, неиспользуемое, исключения, привилегированный
@@ -261,6 +261,18 @@ else {
     $blocking = @($new | Where-Object { ($_.Code -in $substantial -or ($_.Severity -eq 'Error')) -and $_.Code -notin $answerRequired -and
         -not ($_.Code -eq 'UsingHardcodeSecretInformation' -and $_.File -like 'src/extensions/Buh42_CRM_Tests/*') -and
         -not ($_.Code -eq 'UnusedLocalVariable' -and $_.File -like '*/Form/Module.bsl') })
+    # <недоступ-начало>
+    # №199: метод платформы «доступен с версии X» при режиме совместимости ниже - не блок, если тот же метод уже есть в рабочем
+    # коде базы ($Base, без тестов): он там работает; ответ ревьюера обязателен (на проде та же платформа?). Иначе - блок.
+    foreach ($b in @($blocking | Where-Object { $_.Code -eq 'UnavailableMemberCall' -and $_.Msg -match '"([^"]+)"' })) {
+        $mn = [regex]::Match($b.Msg, '"([^"]+)"').Groups[1].Value
+        $inBase = @(& git -c core.quotepath=off -C $Worktree grep -l -F -w -e $mn $Base -- 'src/*.bsl' 2>$null | Where-Object { $_ -notmatch 'src/extensions/(Buh42_CRM_Tests|YAXUNIT)/' })
+        if ($inBase.Count) {
+            $blocking = @($blocking | Where-Object { $_ -ne $b })
+            $script:bslAsk = @($script:bslAsk) + @("  - $($b.File):$($b.Line) UnavailableMemberCall $mn - уже есть в рабочем коде базы ($($inBase.Count) файлов): ответ ревьюера обязателен - работает ли на платформе прода при текущем режиме совместимости (№199)")
+        }
+    }
+    # <недоступ-конец>
     # <прив-начало>
     # №198: привилегированный режим, который прямо требует подтверждённая постановка, - только по решению пользователя (права):
     # у строки или строкой выше «// привилегированный режим: постановка <пункт>, решение пользователя №N», и в журнале фичи
@@ -879,8 +891,11 @@ if ($MrDescription -and (Test-Path -LiteralPath $MrDescription)) {
 } elseif ($MrDescription) { [void]$warn6.Add("  - нет файла описания $MrDescription") }
 # Ограничения и «не проверено» в описании - только решением пользователя (№186, мера Р4): строка без ссылки на решение - предупреждение.
 if ($MrDescription -and (Test-Path -LiteralPath $MrDescription)) {
-    foreach ($dlx in @(Get-Content -LiteralPath $MrDescription -Encoding UTF8 | Where-Object { $_ -match '(?i)ограничени|не проверен|не покрыт' -and $_ -notmatch '(?i)решени\w* пользовател|пользователь (решил|сказал|согласил)|по слову пользователя' })) {
-        [void]$warn6.Add("  - описание: «ограничение» или «не проверено» без решения пользователя: находку закрывает правка с тестом или строка решения пользователя (№65, №186)") ; break }
+    $dlN = 0
+    foreach ($dlx in @(Get-Content -LiteralPath $MrDescription -Encoding UTF8)) { $dlN++
+        if ($dlx -notmatch '(?i)ограничени|не проверен|не покрыт' -or $dlx -match '(?i)решени\w* пользовател|пользователь (решил|сказал|согласил)|по слову пользователя') { continue }
+        $q = $dlx.Trim(); if ($q.Length -gt 120) { $q = $q.Substring(0, 120) + '…' }   # обрезка своего текста: цитата описания в отчёт
+        [void]$warn6.Add("  - описание, строка ${dlN}: «$q» - «ограничение» или «не проверено» без решения пользователя: находку закрывает правка с тестом или строка решения пользователя (№65, №186, №199)") }
 }
 # --- (д10, д11) разбор правки (№186): обращения в цикле, опись изменённых методов; функции - analiz-pravki.ps1 рядом со скриптом.
 $azFile = Join-Path $Tools 'analiz-pravki.ps1'
@@ -893,7 +908,12 @@ if (Test-Path -LiteralPath $azFile) {
     $azInv = Get-AzInventory $Worktree $addedByFile
     $azRows = @($azInv.Rows); foreach ($azx in $azInv.Unused) { [void]$d11.Add($azx) }
     $azStd = Get-AzStandardAsks $Worktree $addedByFile   # ArrayList: через переменную, @(функция) дал бы массив из одного списка
-    $azAsk = @($azInv.Ask) + @($azStd) + @($script:bslAsk); foreach ($azx in $azAsk) { [void]$warn6.Add($azx) }
+    # <дубль-начало>
+    # №199: UnusedLocalMethod на месте, которое уже названо д11 (новый метод без вызова), - не второй строкой
+    $azUnusedAt = @($azInv.Unused | ForEach-Object { if ($_ -match '^\s*-\s*(\S+:\d+) ') { $Matches[1] } })
+    $bslAskD = @($script:bslAsk | Where-Object { -not ($_ -match '^\s*-\s*(\S+:\d+) UnusedLocalMethod' -and $azUnusedAt -contains $Matches[1]) })
+    # <дубль-конец>
+    $azAsk = @($azInv.Ask) + @($azStd) + @($bslAskD); foreach ($azx in $azAsk) { [void]$warn6.Add($azx) }
     $azConds = Get-AzConditions $Worktree $addedByFile   # ArrayList: без @(), иначе массив из одного списка
     $azOk = $true
 }
