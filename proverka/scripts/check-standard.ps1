@@ -63,6 +63,40 @@ function Get-MaxRow([string]$rev) {
     $max
 }
 
+function Test-Repeat([string]$r, [string[]]$diffArgs) {
+    # №197: повтор класса - сначала решение в коде CRM. Поле «класс: …, повтор: да|нет» ставит ikr-checker.
+    $ErrorActionPreference = 'Continue'
+    if ($r -notmatch 'повтор:\s*(да|нет)') { return 'нет «класс: …, повтор: да|нет» от ikr-checker (№197)' }
+    if ($Matches[1] -eq 'нет') { return $null }
+    $cls = [regex]::Match($r, 'класс:\s*([^,|]+?)\s*,\s*повтор').Groups[1].Value.Trim()
+    if (-not $cls) { return 'повтор без «класс: <название>» (№197)' }
+    $spec = if ($diffArgs[0] -eq '--cached') { ':dolg/README.md' } else { "$($diffArgs[1]):dolg/README.md" }
+    $debt = @(& git -C $Repo show $spec 2>$null)
+    # дата правки: у коммита - его дата (повторный прогон -Range со временем не падает), у индекса - сегодня
+    $today = if ($diffArgs[0] -eq '--cached') { (Get-Date).ToUniversalTime().Date } else { ([DateTime]::Parse((& git -C $Repo log -1 --format=%cI $diffArgs[1]))).ToUniversalTime().Date }
+    $clsRx = 'класс:\s*' + [regex]::Escape($cls) + '\s*[,|]'
+    if ($r -match 'в коде:\s*долг\s*№\s*(\d+)') {
+        $n = $Matches[1]
+        $row = @($debt | Where-Object { $_ -match "^\|\s*$n\s*\|" })
+        if (-not $row.Count) { return "«в коде: долг №$n» - такой строки в dolg/README.md нет (№197)" }
+        if ($row[0] -notmatch $clsRx -or $row[0] -notmatch 'срок:\s*\d\d\.\d\d\.\d{4}') { return "строка долга №$n без «класс: $cls, срок: ДД.ММ.ГГГГ» (№197)" }
+        $mr = [regex]::Match($row[0], 'срок:\s*(\d\d)\.(\d\d)\.(\d{4})')
+        $dueN = New-Object DateTime ([int]$mr.Groups[3].Value), ([int]$mr.Groups[2].Value), ([int]$mr.Groups[1].Value)
+        if ($dueN -gt $today.AddDays(14)) { return "срок долга №$n дальше двух недель от даты правки (№197)" }
+    } elseif ($r -notmatch 'в коде:\s*невозможно,\s*\S.{9,}') {
+        return "повтор класса «$cls»: нужно «в коде: долг №N» или «в коде: невозможно, <почему>» (№197)"
+    }
+    foreach ($d in $debt) {
+        if ($d -notmatch $clsRx -or $d -match 'сделано') { continue }
+        $m = [regex]::Match($d, 'срок:\s*(\d\d)\.(\d\d)\.(\d{4})'); if (-not $m.Success) { continue }
+        $due = New-Object DateTime ([int]$m.Groups[3].Value), ([int]$m.Groups[2].Value), ([int]$m.Groups[1].Value)
+        if ($due -lt $today -and $r -notmatch 'решение пользователя\s*№\s*\d+') {
+            return "по классу «$cls» просрочен долг на код ($(($d -split '\|')[1].Trim()), срок $($m.Groups[1].Value).$($m.Groups[2].Value).$($m.Groups[3].Value)): новая мера уровнем ниже - только с «решение пользователя №N» (№197)"
+        }
+    }
+    $null
+}
+
 function Test-Change([string[]]$files, [string[]]$added, [string]$label, [string[]]$diffArgs, [string]$baseRev) {
     $rules = Get-RuleFiles $files
     if ($rules.Count -eq 0) { return @{ Ok = $true; Text = "${label}: правил не задето" } }
@@ -90,6 +124,8 @@ function Test-Change([string[]]$files, [string[]]$added, [string]$label, [string
         if ($total -lt 70) { $bad += "ИКР $total ниже 70"; continue }
         if ($r -notmatch 'оценил:\s*ikr-checker') { $bad += 'нет «оценил: ikr-checker» (отдельный проверяющий с чистым контекстом)'; continue }
         if ($r -notmatch "дифф:\s*$hash") { $bad += "нет «дифф: $hash» - балл ставили не этой правке (скрипт с ключом -Hash)"; continue }
+        $rep = Test-Repeat $r $diffArgs
+        if ($rep) { $bad += $rep; continue }
         return @{ Ok = $true; Text = "${label}: ИКР $total, дифф $hash" }
     }
     $why = if ($bad.Count) { $bad -join '; ' } else { "в resheniya/process.md нет новой строки с «ИКР NN = a+b+c+d+e+f, оценил: ikr-checker, дифф: $hash»" }

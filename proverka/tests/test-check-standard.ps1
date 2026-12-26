@@ -26,15 +26,15 @@ function Case([string]$name, [string]$row, [string[]]$file, [int]$want, [int]$li
     $out = & $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Staged
     if ($LASTEXITCODE -ne $want) { $script:fails += "${name}: код $LASTEXITCODE, ждали $want ($($out -join ' '))" }
 }
-$ok = '| 2 | y | ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: {H} |'
+$ok = '| 2 | y | ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: {H}, класс: тест, повтор: нет |'
 Case 'правило без строки' '' 'pravila/kod-1c.md' 1
 Case 'балл 78' $ok 'pravila/kod-1c.md' 0
-Case 'балл 69' '| 2 | y | ИКР 69 = 27+17+12+9+4+0, оценил: ikr-checker, дифф: {H} |' 'pravila/kod-1c.md' 1
-Case 'часть больше предела' '| 2 | y | ИКР 80 = 35+17+12+9+4+3, оценил: ikr-checker, дифф: {H} |' 'pravila/kod-1c.md' 1
-Case 'сумма не равна итогу' '| 2 | y | ИКР 80 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: {H} |' 'pravila/kod-1c.md' 1
-Case 'оценил не ikr-checker' '| 2 | y | ИКР 78 = 27+17+12+9+8+5, оценил: автор, дифф: {H} |' 'pravila/kod-1c.md' 1
+Case 'балл 69' '| 2 | y | ИКР 69 = 27+17+12+9+4+0, оценил: ikr-checker, дифф: {H}, класс: тест, повтор: нет |' 'pravila/kod-1c.md' 1
+Case 'часть больше предела' '| 2 | y | ИКР 80 = 35+17+12+9+4+3, оценил: ikr-checker, дифф: {H}, класс: тест, повтор: нет |' 'pravila/kod-1c.md' 1
+Case 'сумма не равна итогу' '| 2 | y | ИКР 80 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: {H}, класс: тест, повтор: нет |' 'pravila/kod-1c.md' 1
+Case 'оценил не ikr-checker' '| 2 | y | ИКР 78 = 27+17+12+9+8+5, оценил: автор, дифф: {H}, класс: тест, повтор: нет |' 'pravila/kod-1c.md' 1
 Case 'чужой дифф' '| 2 | y | ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: 00000000 |' 'pravila/kod-1c.md' 1
-Case 'старый номер строки' '| 1 | y | ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: {H} |' 'pravila/kod-1c.md' 1
+Case 'старый номер строки' '| 1 | y | ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: {H}, класс: тест, повтор: нет |' 'pravila/kod-1c.md' 1
 Case 'исправление ошибки, 3 строки' '| 2 | y | ИКР: не требуется (исправление ошибки: опечатка в ссылке) |' 'pravila/kod-1c.md' 0 3
 Case 'исправление ошибки, 8 строк' '| 2 | y | ИКР: не требуется (исправление ошибки: опечатка в ссылке) |' 'pravila/kod-1c.md' 1 8
 # одна длинная строка: правило дописано в абзац - не «исправление»
@@ -63,12 +63,29 @@ Case 'скрипт проверки - правило' '' 'proverka/scripts/check
 git reset -q --hard
 Add-Content pravila/kod-1c.md 'c'; git add -A
 $h = (@(& $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Hash 2>$null) -match '^дифф: ' | Select-Object -First 1) -replace '^дифф: (\w+).*$', '$1'
-Add-Content resheniya/process.md "| 2 | y | ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: $h |"; git add -A; git commit -qm ok
+Add-Content resheniya/process.md "| 2 | y | ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: $h, класс: тест, повтор: нет |"; git add -A; git commit -qm ok
 Add-Content pravila/kod-1c.md 'd'; git commit -qam bad
 $out = & $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Range 'HEAD~2..HEAD'
 if ($LASTEXITCODE -ne 1 -or ($out -join "`n") -notmatch 'ИКР 78' -or ($out -join "`n") -notmatch 'без ИКР') { $fails += "Range: $($out -join ' ')" }
 $out = & $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Range 'HEAD~2..HEAD~1'
 if ($LASTEXITCODE -ne 0) { $fails += "Range одного хорошего коммита: $($out -join ' ')" }
+# повтор класса (№197): при «повтор: да» - строка долга на код того же класса или «невозможно, почему»; просроченный долг - решение пользователя
+git reset -q --hard
+New-Item -ItemType Directory dolg -Force | Out-Null
+Set-Content dolg/README.md "| № | Что |`n| 1 | функция маски, класс: обрезка до маски, срок: $((Get-Date).AddDays(10).ToString('dd.MM.yyyy')) | открыт |`n| 2 | ответ, класс: ответ внешней системы, срок: 01.01.2020 | открыт |`n| 3 | старое, класс: старый класс, срок: 01.01.2020 | сделано |"
+git add -A; git commit -qm dolg
+$rp = '| 8 | y | ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: {H}, класс: '
+Case 'повтор без кода' ($rp + 'обрезка до маски, повтор: да |') 'pravila/kod-1c.md' 1
+Case 'повтор, долг того же класса' ($rp + 'обрезка до маски, повтор: да; в коде: долг №1 |') 'pravila/kod-1c.md' 0
+git reset -q --hard; Add-Content dolg/README.md "| 4 | далёкий, класс: далёкий класс, срок: 01.01.2099 | открыт |"; git add -A; git commit -qm dolg4
+Case 'срок долга дальше двух недель' ($rp + 'далёкий класс, повтор: да; в коде: долг №4 |') 'pravila/kod-1c.md' 1
+Case 'повтор, долга нет' ($rp + 'обрезка до маски, повтор: да; в коде: долг №9 |') 'pravila/kod-1c.md' 1
+Case 'повтор, долг другого класса' ($rp + 'обрезка до маски, повтор: да; в коде: долг №2 |') 'pravila/kod-1c.md' 1
+Case 'повтор, в коде невозможно с причиной' ($rp + 'обрезка до маски, повтор: да; в коде: невозможно, ошибка в тексте правила |') 'pravila/kod-1c.md' 0
+Case 'повтор, просроченный долг класса' ($rp + 'ответ внешней системы, повтор: да; в коде: невозможно, нет общей точки входа |') 'pravila/kod-1c.md' 1
+Case 'просроченный долг, решение пользователя' ($rp + 'ответ внешней системы, повтор: да; в коде: невозможно, нет общей точки входа; решение пользователя №250 |') 'pravila/kod-1c.md' 0
+Case 'сделанный долг не мешает' ($rp + 'старый класс, повтор: да; в коде: невозможно, нет общей точки входа |') 'pravila/kod-1c.md' 0
+Case 'нет поля повтора' '| 8 | y | ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: {H} |' 'pravila/kod-1c.md' 1
 # экзамен ревьюера (№190): после исходного отчёта правка задания - только со свежим отчётом на новое задание
 git reset -q --hard
 New-Item -ItemType Directory proverka/ekzamen/otchety -Force | Out-Null
@@ -78,7 +95,7 @@ function Exam([string]$name, [string]$report, [int]$want, [string]$row = '', [in
     Add-Content pravila/kod-1c.md ('правило ' * $words); git add -A
     $h = (@(& $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Hash 2>$null) -match '^дифф: ' | Select-Object -First 1) -replace '^дифф: (\w+).*$', '$1'
     $t = (@(& $ps -NoProfile -File proverka/scripts/check-standard.ps1 -ExamHash 2>$null) -match '^задание: ' | Select-Object -First 1) -replace '^задание: (\w+).*$', '$1'
-    if (-not $row) { $row = "| 9 | y | ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: $h |" }
+    if (-not $row) { $row = "| 9 | y | ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: $h, класс: тест, повтор: нет |" }
     Add-Content resheniya/process.md $row
     if ($report) { Set-Content proverka/ekzamen/otchety/2026-12-27-b.md ($report -replace '\{T\}', $t) }
     git add -A
