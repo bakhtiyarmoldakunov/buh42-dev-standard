@@ -6,6 +6,9 @@
     [string]$RealStand = '',                              # проверка на реальном стенде: "<стенд>; <базы и версии>; <что вызвано>; <сверка с базой: совпало>"
     [string]$MainLoadScript = '',                         # скрипт, приводящий основную конфигурацию локальной CRM к ветке
     [switch]$SkipTests,
+    [switch]$StaticOnly,                                  # только статические шаги, без базы (№185): до ревью кода (шаг 3а) - итог «static=ok|FAIL»
+    [switch]$BslWithMetadata,                             # анализатор с корнем и для расширений (у каждого свой корень, №185); основная конфигурация - по умолчанию у новых веток
+    [switch]$BslNoMetadata,                               # анализатор по копиям изменённых файлов, как до №185
     [ValidateSet('all', 'unit', 'changed')][string]$TestScope = 'unit', # all - все Тест_*; unit - Тест_Юнит_*; changed - свои и вызывающие изменённое (№160)
     [string[]]$FullRunDone = @(),                         # для -TestScope changed: отчёты (.json/.md) полных прогонов (unit, «г» пройден): первый - этой ветки,
                                                           # следующие - запросов, чьи правки влиты сюда; у старого отчёта без Commit - «путь@коммит» (№162)
@@ -26,6 +29,7 @@
 # В отчет не пишутся строки диффа: только имена файлов, номера строк и вид находки.
 # Ошибки нативных команд (git) проверяются по коду возврата; вывод git - в UTF-8 (пути с кириллицей).
 $ErrorActionPreference = 'Continue'
+if ($StaticOnly) { $SkipTests = [switch]$true }   # №185: базы нет, шаги в, г, е, ж не выполняются и в итог статических шагов не входят
 # Ошибка выполнения внутри любого шага (№176): записывается, итог «не готово» (шаг «з»), а не тихий «пройден».
 $ScriptErrors = New-Object Collections.ArrayList
 trap { [void]$ScriptErrors.Add("строка $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)"); continue }
@@ -134,38 +138,71 @@ if ($reused) {
 Step 'а. Файлы' ($changed.Count -gt 0) ("изменено файлов: $($changed.Count), удалено: $(@($deleted).Count), .bsl: " +
     @($changed | Where-Object { $_ -like '*.bsl' }).Count)
 
+# Ветки, начатые до проверок №185 (26.12.2026 10:30 UTC), - прежнее поведение (4 задачи уже пишут код): дата автора самого
+# раннего коммита ветки после точки отхода от базы; ветка без своих коммитов - новая.
+$Rules185Cutoff = [DateTimeOffset]::Parse('2026-12-26T10:30:00Z')
+$firstOwn185 = @(Invoke-GitText @('log', '--reverse', '--format=%aI', "$((Invoke-GitText @('merge-base', 'HEAD', $Base)) -join '')..HEAD")) | Select-Object -First 1
+$OldBranch185 = [bool]($firstOwn185 -and [DateTimeOffset]::Parse($firstOwn185) -lt $Rules185Cutoff)
+# Корни, где анализатор видит метаданные (№185): основная конфигурация у новых веток; расширения - только с -BslWithMetadata
+# (пока не проверены ложные «нет объекта» на втором компьютере); -BslNoMetadata - прежний способ для всех.
+$MetaRoots = @(if (-not $BslNoMetadata) { if ($BslWithMetadata -or -not $OldBranch185) { 'src/configuration' } }) + @(if ($BslWithMetadata -and -not $BslNoMetadata) { 'src/extensions/*' })
 # --- (б) BSL LS по измененным .bsl: версия ветки и версия базы, новые замечания - разница
 $bsl = @($changed | Where-Object { $_ -like '*.bsl' -and (Test-Path -LiteralPath (Join-Path $Worktree $_)) })
 if ($bsl.Count -eq 0) { Step 'б. BSL LS' $true 'измененных .bsl нет' }
 else {
-    foreach ($kind in 'new', 'old') { New-Item -ItemType Directory -Force (Join-Path $Work "bsl-$kind") | Out-Null }
-    foreach ($f in $bsl) {
-        $n = Join-Path $Work "bsl-new\$f"; New-Item -ItemType Directory -Force (Split-Path $n) | Out-Null
-        Copy-Item -LiteralPath (Join-Path $Worktree $f) $n
-        $old = & git -c core.quotepath=off -C $Worktree show "${Base}:$f" 2>$null
-        if ($LASTEXITCODE -eq 0) {
-            $o = Join-Path $Work "bsl-old\$f"; New-Item -ItemType Directory -Force (Split-Path $o) | Out-Null
-            [IO.File]::WriteAllText($o, (($old -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $true))
-        }
-    }
     $diag = @{}
     # Без файла правил шаг не пройден: пределы должны быть заданы явно.
     $noRules = -not (Test-Path -LiteralPath $BslRules)
     $bslOk = -not $noRules
-    foreach ($kind in 'new', 'old') {
-        $src = Join-Path $Work "bsl-$kind"; $out = Join-Path $Work "bsl-rep-$kind"
+    $bslSet = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); foreach ($f in $bsl) { [void]$bslSet.Add($f) }
+    # Запуски анализатора: (вид, каталог исходников, каталог, от которого считается путь файла).
+    $runs = New-Object Collections.ArrayList
+    # №185: в корне конфигурации или своего расширения анализатор видит метаданные и все модули (без этого 34 проверки
+    # молчат, в том числе выполнение кода в общем модуле и серверный вызов в событии формы). Старая версия - отдельная
+    # рабочая копия базы (git worktree), в отчёт идут только изменённые файлы. Остальные файлы - копиями, как раньше.
+    $metaFiles = @($bsl | Where-Object { $f = $_; @($MetaRoots | Where-Object { $f -like "$_/*" }).Count })
+    $copyFiles = @($bsl | Where-Object { $metaFiles -notcontains $_ })
+    $roots = @($metaFiles | ForEach-Object { if ($_ -match '^(src/configuration|src/extensions/[^/]+)/') { $Matches[1] } } | Sort-Object -Unique)
+    $oldWt = Join-Path $Work 'bsl-old-wt'; $oldWtOk = $false
+    if ($roots.Count) {
+        & git -C $Worktree worktree add --detach -q $oldWt $Base 2>$null | Out-Null
+        $oldWtOk = $LASTEXITCODE -eq 0
+        if (-not $oldWtOk) { $bslOk = $false }
+        foreach ($r in $roots) {
+            [void]$runs.Add(@('new', (Join-Path $Worktree $r), $Worktree))
+            if ($oldWtOk -and (Test-Path -LiteralPath (Join-Path $oldWt $r))) { [void]$runs.Add(@('old', (Join-Path $oldWt $r), $oldWt)) }
+        }
+    }
+    if ($copyFiles.Count) {
+        foreach ($kind in 'new', 'old') { New-Item -ItemType Directory -Force (Join-Path $Work "bsl-$kind") | Out-Null }
+        foreach ($f in $copyFiles) {
+            $n = Join-Path $Work "bsl-new\$f"; New-Item -ItemType Directory -Force (Split-Path $n) | Out-Null
+            Copy-Item -LiteralPath (Join-Path $Worktree $f) $n
+            $old = & git -c core.quotepath=off -C $Worktree show "${Base}:$f" 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                $o = Join-Path $Work "bsl-old\$f"; New-Item -ItemType Directory -Force (Split-Path $o) | Out-Null
+                [IO.File]::WriteAllText($o, (($old -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $true))
+            }
+        }
+        foreach ($kind in 'new', 'old') { [void]$runs.Add(@($kind, (Join-Path $Work "bsl-$kind"), (Join-Path $Work "bsl-$kind"))) }
+    }
+    foreach ($kind in 'new', 'old') { $diag[$kind] = @{} }
+    $ri = 0
+    foreach ($run in $runs) {
+        $kind = $run[0]; $src = $run[1]; $relBase = (($run[2] -replace '\\', '/').TrimEnd('/')) + '/'; $ri++
+        $out = Join-Path $Work "bsl-rep-$ri"
         New-Item -ItemType Directory -Force $out | Out-Null
         $p = Start-Process -FilePath $Java -ArgumentList @('-Xmx4g', '-Dserver.port=0', '-jar', "`"$BslJar`"", 'analyze', '-q', '-s', "`"$src`"",
             '-w', "`"$src`"", '-c', "`"$BslRules`"", '-r', 'json', '-o', "`"$out`"") -PassThru -WindowStyle Hidden
         if (-not $p.WaitForExit(1800000)) { Stop-Process -Id $p.Id -Force; $bslOk = $false; continue }
         $json = Get-ChildItem $out -Filter *.json | Select-Object -First 1
-        $diag[$kind] = @{}
         if ($json) {
             $r = Get-Content $json.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
             foreach ($fi in $r.fileinfos) {
-                # Путь в отчете анализатора - URI; относительный путь берется от каталога src.
+                # Путь в отчете анализатора - URI; относительный путь - от каталога рабочей копии (или от каталога src).
                 $lp = ([uri]$fi.path).LocalPath -replace '\\', '/'
-                $rel = $lp.Substring($lp.IndexOf('/src/') + 1)
+                $rel = if ($lp.StartsWith($relBase, [StringComparison]::OrdinalIgnoreCase)) { $lp.Substring($relBase.Length) } else { $lp.Substring($lp.IndexOf('/src/') + 1) }
+                if (-not $bslSet.Contains($rel)) { continue }   # корень целиком: в отчёт только изменённые файлы
                 foreach ($d in $fi.diagnostics) {
                     # Числа в тексте (сложность 61 -> 62) не делают старое замечание новым. Исключение - число параметров:
                     # метод, у которого параметров стало больше (5 -> 7), - новое замечание.
@@ -177,6 +214,7 @@ else {
             }
         } else { $bslOk = $false }
     }
+    if ($roots.Count) { & git -C $Worktree worktree remove --force $oldWt 2>$null | Out-Null; & git -C $Worktree worktree prune 2>$null | Out-Null }
     # Новое замечание - сверх числа таких же (файл, правило, текст) в версии базы.
     $new = New-Object Collections.ArrayList
     if ($diag.ContainsKey('new')) {
@@ -190,16 +228,24 @@ else {
     # режим, области, журнал); оформление и документирование - в отчете, но не блокируют. В тестах синтетические
     # «секреты» (UsingHardcodeSecretInformation) - не блокируют. Форма без Form.xml рядом: реквизиты формы анализатор
     # не видит - UnusedLocalVariable в модуле формы не блокирует.
-    $substantial = @('CognitiveComplexity', 'CyclomaticComplexity', 'CreateQueryInCycle', 'UnusedLocalVariable', 'UnusedParameters',
+    # UnusedParameters убрано (№185): у анализатора эта проверка только для OneScript (scope OS), на коде 1С не срабатывает никогда.
+    $substantial = @('CognitiveComplexity', 'CyclomaticComplexity', 'CreateQueryInCycle', 'UnusedLocalVariable',
         'MethodSize', 'MissingCodeTryCatchEx', 'SetPrivilegedMode', 'TryNumber', 'ExecuteExternalCode', 'UsingHardcodeSecretInformation',
         'UsingHardcodeNetworkAddress', 'CodeOutOfRegion', 'NonExportMethodsInApiRegion', 'UsageWriteLogEvent', 'UnreachableCode',
-        'FunctionShouldHaveReturn', 'AllFunctionPathMustHaveReturn', 'EmptyCodeBlock', 'IfElseDuplicatedCodeBlock', 'DisableSafeMode', 'NumberOfParams')
+        'FunctionShouldHaveReturn', 'AllFunctionPathMustHaveReturn', 'EmptyCodeBlock', 'IfElseDuplicatedCodeBlock', 'DisableSafeMode', 'NumberOfParams',
+        'ExecuteExternalCodeInCommonModule')
     $blocking = @($new | Where-Object { ($_.Code -in $substantial -or ($_.Severity -eq 'Error')) -and
         -not ($_.Code -eq 'UsingHardcodeSecretInformation' -and $_.File -like 'src/extensions/Buh42_CRM_Tests/*') -and
         -not ($_.Code -eq 'UnusedLocalVariable' -and $_.File -like '*/Form/Module.bsl') })
     $lines = $new | Group-Object Code | Sort-Object Count -Descending | ForEach-Object { "$($_.Name): $($_.Count)" }
     $detail = $blocking | Select-Object -First 40 | ForEach-Object { "  - $($_.File):$($_.Line) $($_.Code) ($($_.Severity))" }
+    # №185: остальные новые замечания - список, по которому ревьюер отвечает по каждой строке («исправлено» или «не ошибка: почему»).
+    $nonBlock = @($new | Where-Object { $blocking -notcontains $_ } | Sort-Object File, Line)
+    if ($nonBlock.Count) { $detail = @($detail) + @("неблокирующие новые (ответ ревьюера по каждой): $($nonBlock.Count)") +
+        @($nonBlock | Select-Object -First 60 | ForEach-Object { "  · $($_.File):$($_.Line) $($_.Code) ($($_.Severity))" }) }
     Step 'б. BSL LS' ($bslOk -and $blocking.Count -eq 0) (("файлов: $($bsl.Count); новых замечаний: $($new.Count), блокирующих: $($blocking.Count)" +
+        $(if ($roots.Count) { "; с метаданными: $($roots -join ', ') ($($metaFiles.Count) файлов)" } else { '' }) +
+        $(if ($copyFiles.Count) { "; без метаданных (проверки, которым нужна конфигурация, молчат): $($copyFiles.Count) файлов" + $(if ($OldBranch185 -and -not $BslWithMetadata) { ' - ветка начата до №185' } else { '' }) } else { '' }) +
         $(if ($noRules) { '; нет файла правил bsl-language-server.json рядом со скриптом' } elseif (-not $bslOk) { '; анализатор не завершился' } else { '' }) + "`n" + ($lines -join '; ') + "`n" + ($detail -join "`n")).Trim())
 }
 
@@ -842,6 +888,27 @@ foreach ($f in $touched.Keys) {
 # <д7-конец>
 foreach ($w in $cutWarn) { [void]$warn6.Add("$w (процедура не задета запросом, О17)") }
 $cutBad = @($cutBad | Sort-Object -Unique)
+# --- (д9) выполнение кода строкой (№185, мера М2): Выполнить(...)/Вычислить(...) в задетых операторах рабочего кода. Метод объекта
+# (Запрос.Выполнить()) и объявление своего метода с таким именем - не находка. Анализатор с этим не помогает: проверка
+# «выполнение кода в общем модуле» без корня конфигурации молчит. Исключение - только с согласия пользователя:
+# комментарий «// выполнение кода строкой: согласовано пользователем <когда>» на строке или строкой выше.
+# <д9-начало> (блок читает тест proverka/tests/test-d9.ps1)
+$d9 = New-Object Collections.ArrayList
+foreach ($f in $addedByFile.Keys) {
+    if ($f -like 'src/extensions/Buh42_CRM_Tests/*') { continue }
+    $full = Join-Path $Worktree $f; if (-not (Test-Path -LiteralPath $full)) { continue }
+    $raw = [IO.File]::ReadAllLines($full)
+    foreach ($s9 in (Get-BslStatements $raw)) {
+        $hit = $false; for ($k = $s9.Start; $k -le $s9.End; $k++) { if ($addedByFile[$f].Contains($k)) { $hit = $true; break } }
+        if (-not $hit) { continue }
+        if ($s9.Code -match '^\s*(Асинх\s+)?(Функция|Процедура|Function|Procedure)\s') { continue }
+        $m9 = [regex]::Match($s9.Code, '(?<![\wА-Яа-яЁё.])(Выполнить|Вычислить|Execute|Eval)\s*\(')
+        if (-not $m9.Success) { continue }
+        $ok9 = $false; for ($k = [Math]::Max(0, $s9.Start - 1); $k -le $s9.End; $k++) { if ($raw[$k] -match '//\s*выполнение кода строкой:\s*согласовано пользователем\s+\S') { $ok9 = $true } }
+        if (-not $ok9) { [void]$d9.Add("  - ${f}:$($s9.Start + 1) $($m9.Groups[1].Value)(...): выполнение кода строкой в рабочем коде (стандарт ИТС 770: отказаться; если нельзя - ВыполнитьВБезопасномРежиме и согласие пользователя; №185)") }
+    }
+}
+# <д9-конец>
 # Ветки, начатые до запретов д7 и д8 (25.12.2026 13:30 UTC), получают их находки предупреждением (№172): дата автора самого
 # раннего коммита ветки после точки отхода от базы (переносом ветки не меняется); ветка без своих коммитов - новая.
 $RulesCutoff = [DateTimeOffset]::Parse('2026-12-25T13:30:00Z')
@@ -854,11 +921,17 @@ if ($OldBranch) {
     foreach ($fx in $d8) { [void]$warn6.Add("$fx (д8; ветка начата $firstOwn, до запрета - исправить в строках, которые запрос и так трогает)") }
     $cutBad = @(); $d8 = New-Object Collections.ArrayList
 }
+# Ветки, начатые до проверок №185, получают находки д9 предупреждением: прежнее поведение для идущих задач.
+if ($OldBranch -or $OldBranch185) {
+    foreach ($fx in $d9) { [void]$warn6.Add("$fx (д9; ветка начата $firstOwn, до проверки - исправить в строках, которые запрос и так трогает)") }
+    $d9 = New-Object Collections.ArrayList
+}
 $w6Text = "предупреждений: $($warn6.Count)"
 if ($warn6.Count) { $w6Text += "`n" + (($warn6 | Select-Object -First 40) -join "`n") }
 Step 'д6. Предупреждения для ревью (не блокируют)' $true $w6Text
 Step 'д7. Обрезка без маски номеров' ($cutBad.Count -eq 0) $(if ($cutBad.Count) { "найдено: $($cutBad.Count) (маска номеров до обрезки или единая функция маски и обрезки; не чужой текст - комментарий «// обрезка своего текста: <почему>»)`n" + ($cutBad -join "`n") } else { 'нет' })
 Step 'д8. Журнал и ожидания в тестах, история ревью в комментариях' ($d8.Count -eq 0) $(if ($d8.Count) { "найдено: $($d8.Count)`n" + (@($d8 | Select-Object -First 30) -join "`n") } else { 'нет' })
+Step 'д9. Выполнение кода строкой' ($d9.Count -eq 0) $(if ($d9.Count) { "найдено: $($d9.Count) (только с согласия пользователя: комментарий «// выполнение кода строкой: согласовано пользователем <когда>»)`n" + (@($d9 | Select-Object -First 30) -join "`n") } else { 'нет' })
 
 # --- (д3) ID элементов форм (журнал процесса №124): две ветки берут один и тот же «следующий свободный» ID, git сливает
 # текст без конфликта, а платформа такую форму загружает и выгружает молча (CheckConfig ошибок не видит), в клиенте же
@@ -951,7 +1024,8 @@ if ($true) {
                 if ($code -eq 0) { foreach ($f in $g.Group) { $dumped["$($f.Ext)|$($f.File)"] = Join-Path $dir $f.File } }
                 else { $idBlock += "выгрузка форм из базы ($(if ($g.Name) { $g.Name } else { 'основная' })): код $code" }
             }
-        } elseif (-not $reused) { $idBlock += 'база не загружена: формы из базы не проверены' }
+        } elseif ($StaticOnly) { $idNotes += 'статические шаги: формы из базы не проверялись (проверка при полном запуске)' }
+        elseif (-not $reused) { $idBlock += 'база не загружена: формы из базы не проверены' }
         foreach ($f in $forms) {
             $states = @(@{ N = 'рабочая копия'; T = [IO.File]::ReadAllText((Join-Path $Worktree $f), [Text.Encoding]::UTF8) })
             if ($mergeTree -and $conflicted -notcontains $f) {
@@ -1057,11 +1131,15 @@ Step 'е5. Покрытие' $cvOk $cvText
 # --- отчет
 if ($ScriptErrors.Count) { Step 'з. Ошибки выполнения скрипта' $false ("ошибок: $($ScriptErrors.Count) - шаги рядом с ними могли показать «пройден» без проверки`n" + (@($ScriptErrors | Select-Object -First 15 | ForEach-Object { "  - $_" }) -join "`n")) }
 $ready = -not ($Steps.Keys | Where-Object { Test-StepBlocks $Steps[$_] $_ })
+# Статические шаги (№185): всё, кроме загрузки, базы, тестов и отметок е/ж - их проходят до ревью кода (шаг 3а).
+$staticNames = @($Steps.Keys | Where-Object { $_ -notmatch '^(в\.|г\.|е|ж\.|Загрузка)' })
+$staticOk = -not ($staticNames | Where-Object { Test-StepBlocks $Steps[$_] $_ })
 $date = Get-Date -Format 'yyyy-MM-dd_HHmm'
 $file = Join-Path $Reports "$safeBranch-$date.md"
 $md = @("# Проверка до коммита: $branch", '', "- Рабочая копия: $Worktree", "- База: $Base", "- Дата: $(Get-Date -Format 'yyyy-MM-dd HH:mm')",
     "- Хеш состояния: $StateHash", "- BSL LS: $(Split-Path $BslJar -Leaf), правила - $(Split-Path $BslRules -Leaf) рядом со скриптом (пределы параметров метода 7 и 3 со значениями по умолчанию), остальное по умолчанию",
-    "- Итог: **$(if ($ready) { 'готово к коммиту' } else { 'не готово' })**", '', '| Шаг | Результат |', '|---|---|')
+    "- Итог: **$(if ($ready) { 'готово к коммиту' } else { 'не готово' })**", "- Статические шаги (до ревью кода, №185): **$(if ($staticOk) { 'пройдены' } else { 'НЕ пройдены' })**$(if ($StaticOnly) { ' - запуск -StaticOnly, база и тесты не запускались' } else { '' })",
+    '', '| Шаг | Результат |', '|---|---|')
 foreach ($k in $Steps.Keys) { $md += "| $k | $(Get-StepMark $Steps[$k] $k) |" }
 $md += ''
 foreach ($k in $Steps.Keys) { $md += "## $k"; $md += ''; $md += $Steps[$k].Text; $md += '' }
@@ -1071,7 +1149,9 @@ $stepsJson = @($Steps.Keys | ForEach-Object { @{ Name = $_; Ok = $Steps[$_].Ok; 
 [IO.File]::WriteAllText(($file -replace '[.]md$', '.json'), (@{ Hash = $StateHash; Base = $Base; Commit = ((& git -C $Worktree rev-parse HEAD 2>$null) -join ''); Report = (Split-Path $file -Leaf); Steps = $stepsJson
     Failures = @($script:AllFailures); FailureKeys = @($script:FailureKeys) } | ConvertTo-Json -Depth 5), $Utf8)
 if ($KeepWork) { "work=$Work" } else { Remove-Item -Recurse -Force -LiteralPath $Work -ErrorAction SilentlyContinue }
+& git -C $Worktree worktree prune 2>$null | Out-Null   # №185: временная копия базы для анализатора не остаётся и при сбое шага «б»
 "report=$file"
 "hash=$StateHash"
 "ready=$ready"
+"static=$(if ($staticOk) { 'ok' } else { 'FAIL' })"
 foreach ($k in $Steps.Keys) { "$k=$(if ($Steps[$k].Ok) { 'ok' } elseif (-not (Test-StepBlocks $Steps[$k] $k)) { 'notrun' } else { 'FAIL' })" }

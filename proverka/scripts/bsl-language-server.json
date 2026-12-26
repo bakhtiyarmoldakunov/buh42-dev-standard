@@ -4,7 +4,9 @@
       "NumberOfParams": {
         "maxParamsCount": 7,
         "maxValuedParamsCount": 3
-      }
+      },
+      "MagicNumber": false,
+      "NestedFunctionInParameters": false
     }
   }
 }
