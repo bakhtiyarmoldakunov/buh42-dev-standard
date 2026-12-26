@@ -13,19 +13,24 @@
 # Запуск: pwsh -File proverka/scripts/check-standard.ps1 [-Staged] [-Range <от>..<до>] [-Hash]
 #   -Staged - индекс перед коммитом (хук .githooks/pre-commit); -Range - коммиты по одному (проверка на GitHub);
 #   -Hash - напечатать «дифф: …» для правки правил в индексе (до оценки: git add, потом -Hash).
+#   -ExamHash - напечатать «задание: …» (задание ревьюера в индексе) для отчёта экзамена (№190, proverka/ekzamen/README.md).
 # Код выхода 0 - можно, 1 - нет строки журнала с ИКР от 70.
-param([switch]$Staged, [string]$Range = '', [switch]$Hash, [string]$Repo = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)))
+param([switch]$Staged, [string]$Range = '', [switch]$Hash, [switch]$ExamHash, [string]$Repo = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)))
 
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 
 # Что считается правилом. Журналы фич, долг, метрики, счётчик, контекст, факты стенда и передачи дел - не правила.
 $RulePaths = @('^CLAUDE\.md$', '^\.claude/', '^\.githooks/', '^\.github/', '^pravila/(?!metriki-mr\.md$|schetchik-zamechaniy\.md$)',
-    '^proverka/', '^stend/scripts/', '^stend/(versions\.txt|mcp\.md|obnovlenie-kopiy\.md)$',
+    '^proverka/(?!ekzamen/otchety/)', '^stend/scripts/', '^stend/(versions\.txt|mcp\.md|obnovlenie-kopiy\.md)$',
     '^peredacha/README\.md$', '^postanovki/README\.md$', '^resheniya/README\.md$')
 # Защита самой проверки: правка этих файлов всегда с баллом, без «исправления ошибки».
 $Guard = @('^proverka/scripts/check-standard\.ps1$', '^proverka/tests/test-check-standard\.ps1$', '^\.githooks/', '^\.github/workflows/',
     '^\.claude/agents/ikr-checker\.md$', '^stend/scripts/obnovit-kopii\.ps1$')
+# Задание ревьюера (№190): правка не проходит без свежего отчёта экзамена с хешем нового задания.
+$ExamPaths = @('.claude/agents/reviewer-1c.md', '.claude/skills/grill-architecture/SKILL.md', 'pravila/voprosy-revyu.md',
+    'pravila/kod-1c.md', 'pravila/invarianty.md')
+$ExamDir = 'proverka/ekzamen/otchety/'
 $Max = @(30, 20, 15, 15, 10, 10)
 $Names = @('причина', 'автоматизация', 'ресурсы', 'нет рисков', 'без человека', 'простота')
 
@@ -88,6 +93,48 @@ function Test-Change([string[]]$files, [string[]]$added, [string]$label, [string
     return @{ Ok = $false; Text = "${label}: правка правил без ИКР от 70 ($($rules -join ', ')): $why" }
 }
 
+function Get-ExamTaskHash([string]$rev) {
+    # rev '' - индекс; текст файлов задания в постоянном порядке, нет файла - пустая строка
+    $parts = foreach ($f in $ExamPaths) { $spec = if ($rev) { "${rev}:$f" } else { ":$f" }; ((& git -C $Repo -c core.autocrlf=false show $spec 2>$null) -join "`n") }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    (($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($parts -join "`n#--`n"))) | ForEach-Object { $_.ToString('x2') }) -join '').Substring(0, 8)
+}
+
+function Get-ExamScore([string[]]$text) {
+    foreach ($l in $text) { if ($l -match '^итог:\s*найдено\s+(\d+)\s+из\s+(\d+)') { return @([int]$Matches[1], [int]$Matches[2]) } }
+    $null
+}
+
+function Test-Exam([string[]]$files, [string[]]$diffArgs, [string]$baseRev, [string]$newRev, [string]$label, [string[]]$addedRows) {
+    $touched = @($files | Where-Object { $ExamPaths -contains $_ })
+    if ($touched.Count -eq 0) { return @{ Ok = $true; Text = "${label}: задание ревьюера не задето" } }
+    $old = @(if ($baseRev) { & git -C $Repo ls-tree --name-only $baseRev $ExamDir 2>$null | Where-Object { $_ -match '\.md$' } | Sort-Object })
+    if ($old.Count -eq 0) { return @{ Ok = $true; Text = "${label}: задание ревьюера изменено, исходного прогона экзамена ещё нет - не проверено ($($touched -join ', '))" } }
+    $wording = @($addedRows | Where-Object { $_ -match 'экзамен:\s*не требуется\s*\(правка без смысла:\s*[^)]{5,}\)' })
+    if ($wording.Count) {
+        $n = Get-RuleAddedChars $diffArgs $touched
+        if ($n -le 200) { return @{ Ok = $true; Text = "${label}: экзамен не требуется ($n знаков в задании) - правка без смысла" } }
+        return @{ Ok = $false; Text = "${label}: «правка без смысла» только до 200 изменённых знаков в задании, изменено $n" }
+    }
+    $task = Get-ExamTaskHash $newRev
+    $new = @($files | Where-Object { $_ -like "$ExamDir*.md" })
+    $prev = Get-ExamScore @(& git -C $Repo show "${baseRev}:$($old[-1])" 2>$null)
+    $bad = @()
+    foreach ($f in $new) {
+        $spec = if ($newRev) { "${newRev}:$f" } else { ":$f" }
+        $t = @(& git -C $Repo show $spec 2>$null)
+        if (-not ($t | Where-Object { $_ -match "^задание:\s*$task\b" })) { $bad += "$f - не для этого задания (нужно «задание: $task», печатает -ExamHash)"; continue }
+        $sc = Get-ExamScore $t
+        if (-not $sc -or $sc[1] -eq 0) { $bad += "$f - нет строки «итог: найдено N из M»"; continue }
+        if ($prev -and $prev[1] -gt 0 -and ($sc[0] / $sc[1]) -lt ($prev[0] / $prev[1]) -and -not ($t | Where-Object { $_ -match '^снижение:\s*решение пользователя\s+№\d+' })) {
+            $bad += "$f - найдено $($sc[0]) из $($sc[1]), в прошлом отчёте $($prev[0]) из $($prev[1]): снижение только с «снижение: решение пользователя №N»"; continue
+        }
+        return @{ Ok = $true; Text = "${label}: экзамен $($sc[0]) из $($sc[1]), задание $task" }
+    }
+    $why = if ($bad.Count) { $bad -join '; ' } else { "нет нового отчёта в $ExamDir с «задание: $task»" }
+    @{ Ok = $false; Text = "${label}: правка задания ревьюера ($($touched -join ', ')) без свежего экзамена (№190): $why" }
+}
+
 function Get-Added([string[]]$diffArgs) {
     $out = & git -C $Repo diff @diffArgs --unified=0 -- resheniya/process.md 2>$null
     @($out | Where-Object { $_ -match '^\+[^+]' } | ForEach-Object { $_.Substring(1) })
@@ -99,6 +146,7 @@ if ($Hash) {
     Write-Output ("дифф: " + (Get-DiffHash @('--cached') $rules) + "   (файлы правил: " + ($rules -join ', ') + ")")
     exit 0
 }
+if ($ExamHash) { Write-Output ("задание: " + (Get-ExamTaskHash '')); exit 0 }
 if ($Range) {
     $commits = @(& git -C $Repo rev-list --reverse $Range)
     if ($LASTEXITCODE -ne 0) { Write-Output "Не прочитан диапазон $Range - проверка не выполнена"; exit 1 }
@@ -107,15 +155,19 @@ if ($Range) {
         $base = if ($parents.Count -ge 2) { $parents[1] } else { '4b825dc642cb6eb9a060e54bf8d69288fbee4904' }   # слияние - против первого родителя
         $baseRev = if ($parents.Count -ge 2) { $parents[1] } else { '' }
         $files = @(& git -C $Repo diff --name-only $base $c)
-        $results += Test-Change $files (Get-Added @($base, $c)) ($c.Substring(0, 7)) @($base, $c) $baseRev
+        $addC = Get-Added @($base, $c)
+        $results += Test-Change $files $addC ($c.Substring(0, 7)) @($base, $c) $baseRev
+        $results += Test-Exam $files @($base, $c) $baseRev $c ($c.Substring(0, 7)) $addC
     }
 } else {
     $files = @(& git -C $Repo diff --cached --name-only)
-    $results += Test-Change $files (Get-Added @('--cached')) 'индекс' @('--cached') 'HEAD'
+    $addI = Get-Added @('--cached')
+    $results += Test-Change $files $addI 'индекс' @('--cached') 'HEAD'
+    $results += Test-Exam $files @('--cached') 'HEAD' '' 'индекс' $addI
 }
 $results | ForEach-Object { Write-Output $_.Text }
 if (@($results | Where-Object { -not $_.Ok }).Count -gt 0) {
-    Write-Output 'Правку правил нельзя внести без балла ИКР от 70 (process №169, №183): дай агенту ikr-checker сбой, меру, патч и «дифф» из -Hash, перенеси его строку балла в журнал.'
+    Write-Output 'Правку правил нельзя внести без балла ИКР от 70 (process №169, №183): дай агенту ikr-checker сбой, меру, патч и «дифф» из -Hash, перенеси его строку балла в журнал. Правку задания ревьюера - с отчётом экзамена на новое задание (№190, proverka/ekzamen/README.md).'
     exit 1
 }
 exit 0

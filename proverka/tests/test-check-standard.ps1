@@ -64,6 +64,34 @@ $out = & $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Range 'HEAD~2
 if ($LASTEXITCODE -ne 1 -or ($out -join "`n") -notmatch 'ИКР 78' -or ($out -join "`n") -notmatch 'без ИКР') { $fails += "Range: $($out -join ' ')" }
 $out = & $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Range 'HEAD~2..HEAD~1'
 if ($LASTEXITCODE -ne 0) { $fails += "Range одного хорошего коммита: $($out -join ' ')" }
+# экзамен ревьюера (№190): после исходного отчёта правка задания - только со свежим отчётом на новое задание
+git reset -q --hard
+New-Item -ItemType Directory proverka/ekzamen/otchety -Force | Out-Null
+Set-Content proverka/ekzamen/otchety/2026-12-26-a.md "задание: 00000000`nитог: найдено 10 из 15"; git add -A; git commit -qm base
+function Exam([string]$name, [string]$report, [int]$want, [string]$row = '', [int]$words = 5) {
+    git reset -q --hard
+    Add-Content pravila/kod-1c.md ('правило ' * $words); git add -A
+    $h = ((& $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Hash) -replace '^дифф: (\w+).*$', '$1')
+    $t = ((& $ps -NoProfile -File proverka/scripts/check-standard.ps1 -ExamHash) -replace '^задание: (\w+)$', '$1')
+    if (-not $row) { $row = "| 9 | y | ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: $h |" }
+    Add-Content resheniya/process.md $row
+    if ($report) { Set-Content proverka/ekzamen/otchety/2026-12-27-b.md ($report -replace '\{T\}', $t) }
+    git add -A
+    $out = & $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Staged
+    if ($LASTEXITCODE -ne $want) { $script:fails += "${name}: код $LASTEXITCODE, ждали $want ($($out -join ' '))" }
+}
+Exam 'задание без отчёта' '' 1
+Exam 'отчёт на новое задание' "задание: {T}`nитог: найдено 11 из 15" 0
+Exam 'отчёт на чужое задание' "задание: 0badc0de`nитог: найдено 11 из 15" 1
+Exam 'отчёт без итога' "задание: {T}" 1
+Exam 'снижение без решения' "задание: {T}`nитог: найдено 9 из 15" 1
+Exam 'снижение с решением' "задание: {T}`nитог: найдено 9 из 15`nснижение: решение пользователя №191" 0
+Exam 'правка без смысла, коротко' '' 0 '| 9 | y | ИКР: не требуется (исправление ошибки: опечатка) экзамен: не требуется (правка без смысла: опечатка) |' 2
+Exam 'правка без смысла, длинно' '' 1 '| 9 | y | ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: x экзамен: не требуется (правка без смысла: опечатка) |' 60
+git reset -q --hard
+Set-Content proverka/ekzamen/otchety/2026-12-26-a.md "задание: 1`nитог: найдено 1 из 15"; git add -A
+$out = & $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Staged
+if ($LASTEXITCODE -ne 0) { $fails += "отчёт экзамена - не правило: $($out -join ' ')" }
 Pop-Location
 Remove-Item -Recurse -Force $dir
 if ($fails.Count) { $fails | ForEach-Object { Write-Output "ПРОВАЛ: $_" }; exit 1 }
