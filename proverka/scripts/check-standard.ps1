@@ -54,6 +54,7 @@ function Get-RuleAddedChars([string[]]$diffArgs, [string[]]$rules) {
 }
 
 function Get-MaxRow([string]$rev) {
+    $ErrorActionPreference = 'Continue'   # №193: в PowerShell 5.1 сообщение git в stderr при 'Stop' обрывает скрипт, даже с 2>$null
     $text = if ($rev) { & git -C $Repo show "${rev}:resheniya/process.md" 2>$null } else { @() }
     $max = 0
     foreach ($l in $text) { if ($l -match '^\|\s*(\d+)\s*\|') { $max = [Math]::Max($max, [int]$Matches[1]) } }
@@ -94,6 +95,7 @@ function Test-Change([string[]]$files, [string[]]$added, [string]$label, [string
 }
 
 function Get-ExamTaskHash([string]$rev) {
+    $ErrorActionPreference = 'Continue'   # №193: в PowerShell 5.1 сообщение git в stderr при 'Stop' обрывает скрипт, даже с 2>$null
     # rev '' - индекс; текст файлов задания в постоянном порядке, нет файла - пустая строка
     $parts = foreach ($f in $ExamPaths) { $spec = if ($rev) { "${rev}:$f" } else { ":$f" }; ((& git -C $Repo -c core.autocrlf=false show $spec 2>$null) -join "`n") }
     $sha = [Security.Cryptography.SHA256]::Create()
@@ -106,6 +108,7 @@ function Get-ExamScore([string[]]$text) {
 }
 
 function Test-Exam([string[]]$files, [string[]]$diffArgs, [string]$baseRev, [string]$newRev, [string]$label, [string[]]$addedRows) {
+    $ErrorActionPreference = 'Continue'   # №193: в PowerShell 5.1 сообщение git в stderr при 'Stop' обрывает скрипт, даже с 2>$null
     $touched = @($files | Where-Object { $ExamPaths -contains $_ })
     if ($touched.Count -eq 0) { return @{ Ok = $true; Text = "${label}: задание ревьюера не задето" } }
     $old = @(if ($baseRev) { & git -C $Repo ls-tree --name-only $baseRev $ExamDir 2>$null | Where-Object { $_ -match '\.md$' } | Sort-Object })
@@ -136,6 +139,7 @@ function Test-Exam([string[]]$files, [string[]]$diffArgs, [string]$baseRev, [str
 }
 
 function Get-Added([string[]]$diffArgs) {
+    $ErrorActionPreference = 'Continue'   # №193: в PowerShell 5.1 сообщение git в stderr при 'Stop' обрывает скрипт, даже с 2>$null
     $out = & git -C $Repo diff @diffArgs --unified=0 -- resheniya/process.md 2>$null
     @($out | Where-Object { $_ -match '^\+[^+]' } | ForEach-Object { $_.Substring(1) })
 }

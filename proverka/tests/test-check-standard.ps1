@@ -1,6 +1,10 @@
 ﻿# Тест proverka/scripts/check-standard.ps1 (process №183): игрушечный репозиторий, каждый случай - индекс и итог.
 # Запуск: pwsh -File proverka/tests/test-check-standard.ps1 ; итог «все проверки прошли» или список провалов.
 $ErrorActionPreference = 'Stop'
+# №193: в Windows PowerShell 5.1 *-Content по умолчанию пишет ANSI (кириллица -> «?»), а вывод дочернего скрипта читается
+# в кодировке консоли - без этого случаи падали не из-за проверки, а из-за кодировки.
+$PSDefaultParameterValues['*-Content:Encoding'] = 'UTF8'
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 $script = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/check-standard.ps1'
 $ps = (Get-Process -Id $PID).Path
 $dir = Join-Path ([IO.Path]::GetTempPath()) ("tstd-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
