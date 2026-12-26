@@ -44,6 +44,7 @@ Put $wm @(
     'Процедура Вызывается()',                                # 25 вызывается ниже
     'КонецПроцедуры',
     'Процедура Старт() Экспорт', '	Вызывается();', '	О = Новый ОписаниеОповещения("ПоОписанию", ЭтотОбъект);', 'КонецПроцедуры')
+Put 'src/configuration/CommonModules/Далёкий/Ext/Module.bsl' @('Функция Ф() Экспорт', '	Запрос = Новый Запрос;', 'КонецФункции')
 & git -C $wt init -q; & git -C $wt add -A; & git -C $wt -c user.email=t@t -c user.name=t commit -q -m t
 $abf = @{ $wm = (New-Object 'Collections.Generic.HashSet[int]') }; 0..30 | ForEach-Object { [void]$abf[$wm].Add($_) }
 $idx = New-AzIndex $wt
@@ -51,6 +52,22 @@ Check 'индекс: прямое обращение уровня 0' ($idx.Metho
 Check 'индекс: обёртка уровня 1' ($idx.Methods['common:данные|обёртка'].Level -eq 1)
 Check 'индекс: запись в файл - не база' ($idx.Methods['common:данные|вфайл'].Level -lt 0)
 Check 'индекс: модуль ПовтИсп - не база' ($idx.Methods['common:кэшповтисп|вид'].Level -lt 0)
+# №195: индекс только по модулям в 3 переходах от задетых даёт те же находки, лишние модули не читаются
+$idxL = New-AzIndex $wt @($abf.Keys)
+$laL = Find-AzLoopAccess $wt $abf $idxL
+$laF = Find-AzLoopAccess $wt $abf $idx
+Check 'индекс от задетых: те же находки, что у полного' ((($laL.Direct + $laL.Indirect) -join "`n") -eq (($laF.Direct + $laF.Indirect) -join "`n") -and $laL.Indirect.Count -ge 2)
+Check 'индекс от задетых: модуль без вызова из задетых не читается' ($idxL.Modules -lt $idx.Modules -and -not $idxL.Methods.ContainsKey('common:далёкий|ф'))
+# цепочка на 3 перехода: задетый -> Ц1 -> Ц2 -> Ц3 (запрос): уровень 2 у Ц1.А
+Put 'src/configuration/CommonModules/Ц1/Ext/Module.bsl' @('Функция А() Экспорт', '	Возврат Ц2.Б();', 'КонецФункции')
+Put 'src/configuration/CommonModules/Ц2/Ext/Module.bsl' @('Функция Б() Экспорт', '	Возврат Ц3.В();', 'КонецФункции')
+Put 'src/configuration/CommonModules/Ц3/Ext/Module.bsl' @('Функция В() Экспорт', '	Запрос = Новый Запрос;', '	Возврат Запрос.Выполнить();', 'КонецФункции')
+$cm = 'src/configuration/CommonModules/Ц0/Ext/Module.bsl'
+Put $cm @('Процедура П(С) Экспорт', '	Для Каждого Э Из С Цикл', '		Х = Ц1.А();', '	КонецЦикла;', 'КонецПроцедуры')
+& git -C $wt add -A; & git -C $wt -c user.email=t@t -c user.name=t commit -q -m t2
+$abfC = @{ $cm = (New-Object 'Collections.Generic.HashSet[int]') }; 0..5 | ForEach-Object { [void]$abfC[$cm].Add($_) }
+$laC = Find-AzLoopAccess $wt $abfC (New-AzIndex $wt @($abfC.Keys))
+Check 'индекс от задетых: цепочка через три модуля найдена' (($laC.Indirect -join ' ') -match 'Ц1\.А -> Ц2\.Б -> Ц3\.В \[запрос\]')
 $la = Find-AzLoopAccess $wt $abf $idx
 $dj = $la.Direct -join "`n"; $ij = $la.Indirect -join "`n"
 Check 'прямое чтение объекта в цикле - находка' ($dj -match 'Module\.bsl:7 чтение объекта')
@@ -99,6 +116,15 @@ Check 'закрыта несуществующим тестом - находка
 Set-Content $r3 @('Н2 закрыта: исправлено', 'Н3 решение пользователя: согласовано') -Encoding UTF8
 $t = (Test-AzReviewRounds @($r1, $r2, $r3) $wt) -join ' '
 Check 'закрыта без файла и теста, решение без номера - находки' ($t -match 'Н2 закрыта без' -and $t -match 'Н3 - решение пользователя без номера')
+# опись №195: новый - все строки добавлены; вопрос о правах - только если задета строка доступа (или метод новый)
+$om = 'src/configuration/CommonModules/Опись/Ext/Module.bsl'
+Put $om @('Функция Ч(С) Экспорт', '	Запрос = Новый Запрос;', '	Х = 1;', '	Возврат Запрос.Выполнить();', 'КонецФункции')
+function InvOf([int[]]$lines) { $a = @{ $om = (New-Object 'Collections.Generic.HashSet[int]') }; foreach ($l in $lines) { [void]$a[$om].Add($l) }; Get-AzInventory $wt $a }
+$iA = InvOf @(2); $iB = InvOf @(1); $iC = InvOf @(0); $iD = InvOf @(0, 1, 2, 3)
+Check 'опись: задета строка без доступа - без вопроса о правах, метод не новый' (-not (($iA.Ask -join ' ') -match 'Ч - доступ') -and -not @($iA.Rows)[0].New)
+Check 'опись: задета строка запроса - вопрос о правах' (($iB.Ask -join ' ') -match 'Module\.bsl:1 Ч - доступ')
+Check 'опись: изменён только заголовок - не новый' (-not @($iC.Rows)[0].New)
+Check 'опись: все строки добавлены - новый (Возврат и Конец могут совпасть со старыми)' (@($iD.Rows)[0].New -and @(InvOf @(0, 1, 2))[0].Rows[0].New)
 # требования стандартов (№187)
 $sm = 'src/extensions/Buh42_CRM_Agent/CommonModules/Ст/Ext/Module.bsl'
 Put $sm @(

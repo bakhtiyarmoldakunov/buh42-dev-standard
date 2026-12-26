@@ -7,6 +7,7 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ('t-d7d8-' + [guid]::NewGuid().ToStr
 $mod = Join-Path $tmp 'src/configuration/CommonModules/М/Ext'; $tst = Join-Path $tmp 'src/extensions/Buh42_CRM_Tests/CommonModules/Тест_А/Ext'
 New-Item -ItemType Directory -Force $mod, $tst | Out-Null
 $code = "Процедура А(Ответ)`r`n`tТекстОшибки = СтрШаблон(НСтр(""ru = 'значение %1'""),`r`n`t`tЛев(Ответ.Объект, 50));`r`n`tМодуль.ВызватьНеожиданныйОтвет(ТекстОшибки);`r`nКонецПроцедуры`r`n"
+$code += "`r`nПроцедура Б(Части)`r`n`tП = Лев(Части[0], 1);`r`n`tТ = ТекстБезНомеров(П);`r`n`tВызватьИсключение Т;`r`nКонецПроцедуры`r`n"   # №195: знак, не обрезка
 [IO.File]::WriteAllText((Join-Path $mod 'Module.bsl'), $code)
 & git -C $tmp init -q; & git -C $tmp -c user.email=t@t -c user.name=t commit -q --allow-empty -m base; & git -C $tmp branch -q test
 & git -C $tmp checkout -q -b new; & git -C $tmp add -A; & git -C $tmp -c user.email=t@t -c user.name=t commit -q -m new
@@ -27,6 +28,7 @@ function Check([string]$n, [bool]$c) { if ($c) { "ok   $n" } else { "FAIL $n"; $
 Check 'д7 не пройден (обрезка в строке-продолжении, обёртка Вызвать…)' (-not $Steps['д7. Обрезка без маски номеров'].Ok)
 Check 'д8 не пройден (журнал напрямую в тесте)' (-not @($Steps.Keys | Where-Object { $_ -like 'д8.*' } | ForEach-Object { $Steps[$_] } | Where-Object { -not $_.Ok }).Count -eq 0)
 Check 'д7 называет место' ($Steps['д7. Обрезка без маски номеров'].Text -match 'Module\.bsl:2')
+Check 'д7: Лев(..., 1) выше маски - не обрезка (№195)' ($Steps['д7. Обрезка без маски номеров'].Text -notmatch 'выше маски')
 # Класс ошибок: ошибка выполнения внутри шага даёт шаг «з», а не тихий «пройден».
 $trapLine = [regex]::Match($src, '(?m)^trap \{[^\r\n]*').Value
 Check 'trap в скрипте есть' ([bool]$trapLine)

@@ -58,14 +58,13 @@ function Get-AzCalls([string]$code, [string]$modKey, $commonNames) {
 }
 
 # Индекс методов рабочего кода (без тестов и YAXUNIT): прямые обращения и вызовы. Модули ...ПовтИсп (кэш на сеанс)
-# обращением не считаются.
-function New-AzIndex([string]$wt) {
-    $files = @(& git -c core.quotepath=off -C $wt ls-files -- 'src/*.bsl' 2>$null | Where-Object { $_ -notlike 'src/extensions/Buh42_CRM_Tests/*' -and $_ -notlike 'src/extensions/YAXUNIT/*' })
-    $idx = @{}; $common = New-Object 'Collections.Generic.HashSet[string]'
-    foreach ($f in $files) { $k = Get-AzModuleKey $f; if ($k -like 'common:*') { [void]$common.Add($k.Substring(7)) } }
+# обращением не считаются. №195: с $startFiles разбираются только модули задетых файлов и модули, до которых от них
+# не больше 3 переходов по вызовам (вызов в цикле -> метод уровня 2 -> уровня 1 -> прямое обращение): для этих поисков
+# результат тот же, что у индекса всего src, а весь src (замер: 702 с на втором компьютере) не читается.
+function Add-AzModule([string]$wt, [string[]]$files, [string]$key, $common, $idx) {
+    $called = New-Object 'Collections.Generic.HashSet[string]'
     foreach ($f in $files) {
         $full = Join-Path $wt $f; if (-not (Test-Path -LiteralPath $full)) { continue }
-        $key = Get-AzModuleKey $f
         $clean = Get-AzCleanText ([IO.File]::ReadAllText($full))
         foreach ($mm in [regex]::Matches($clean, "(?ms)^[ \t]*(?:Асинх[ \t]+)?(?:Процедура|Функция)[ \t]+($AzW+)[ \t]*\((.*?)^[ \t]*Конец(?:Процедуры|Функции)")) {
             $name = $mm.Groups[1].Value.ToLower(); $body = $mm.Groups[2].Value
@@ -74,11 +73,32 @@ function New-AzIndex([string]$wt) {
             if ($key -notmatch 'повтисп') {
                 foreach ($st in ($body -split ';')) { $dk = Get-AzDirectKind $st $nd; if ($dk) { [void]$direct.Add($dk) } }
             }
-            foreach ($c in (Get-AzCalls $body $key $common)) { if (-not ($c[0] -eq $key -and $c[1] -eq $name)) { [void]$calls.Add($c) } }
+            foreach ($c in (Get-AzCalls $body $key $common)) { if (-not ($c[0] -eq $key -and $c[1] -eq $name)) { [void]$calls.Add($c); [void]$called.Add($c[0]) } }
             $mk = "$key|$name"
             if ($idx.ContainsKey($mk)) { foreach ($d in $direct) { [void]$idx[$mk].Direct.Add($d) }; $idx[$mk].Calls.AddRange($calls) }
             else { $idx[$mk] = [pscustomobject]@{ Key = $key; Name = $mm.Groups[1].Value; Rel = $f; Direct = $direct; Calls = $calls; Level = -1; Via = $null } }
         }
+    }
+    return , $called
+}
+
+function New-AzIndex([string]$wt, [object]$startFiles = $null) {
+    $files = @(& git -c core.quotepath=off -C $wt ls-files -- 'src/*.bsl' 2>$null | Where-Object { $_ -notlike 'src/extensions/Buh42_CRM_Tests/*' -and $_ -notlike 'src/extensions/YAXUNIT/*' })
+    $idx = @{}; $common = New-Object 'Collections.Generic.HashSet[string]'; $byKey = @{}
+    foreach ($f in $files) {
+        $k = Get-AzModuleKey $f; if ($k -like 'common:*') { [void]$common.Add($k.Substring(7)) }
+        if (-not $byKey.ContainsKey($k)) { $byKey[$k] = New-Object Collections.ArrayList }; [void]$byKey[$k].Add($f)
+    }
+    $done = New-Object 'Collections.Generic.HashSet[string]'
+    if ($null -eq $startFiles) { $wave = @($byKey.Keys); $hops = 0 }
+    else { $wave = @(@($startFiles) | ForEach-Object { Get-AzModuleKey $_ } | Sort-Object -Unique); $hops = 3 }
+    for ($h = 0; $h -le $hops -and $wave.Count; $h++) {
+        $next = New-Object 'Collections.Generic.HashSet[string]'
+        foreach ($k in $wave) {
+            if (-not $done.Add($k) -or -not $byKey.ContainsKey($k)) { continue }
+            foreach ($c in (Add-AzModule $wt @($byKey[$k]) $k $common $idx)) { if (-not $done.Contains($c)) { [void]$next.Add($c) } }
+        }
+        $wave = @($next)
     }
     foreach ($v in $idx.Values) { if ($v.Direct.Count) { $v.Level = 0 } }
     foreach ($d in 1..2) {
@@ -87,7 +107,7 @@ function New-AzIndex([string]$wt) {
             foreach ($c in $v.Calls) { $t = $idx["$($c[0])|$($c[1])"]; if ($t -and $t.Level -eq $d - 1) { $v.Level = $d; $v.Via = $t; break } }
         }
     }
-    return [pscustomobject]@{ Methods = $idx; Common = $common }
+    return [pscustomobject]@{ Methods = $idx; Common = $common; Modules = $done.Count }
 }
 
 function Get-AzChain($m) {
@@ -148,7 +168,14 @@ function Get-AzInventory([string]$wt, $addedByFile) {
             $e0 = $i; while ($e0 + 1 -lt $raw.Count -and $raw[$e0] -notmatch '^\s*Конец(Процедуры|Функции)') { $e0++ }
             $touched = $false; for ($k = $s0; $k -le $e0; $k++) { if ($addedByFile[$f].Contains($k)) { $touched = $true; break } }
             if (-not $touched) { $i = $e0; continue }
-            $isNew = $addedByFile[$f].Contains($s0)
+            # №195: новый - добавлены все строки метода, кроме пустых и служебных (Конец..., Иначе, Возврат) - их diff часто
+            # совмещает со старыми; изменённый заголовок старого метода - не новый
+            $isNew = $true; $tl = New-Object Collections.ArrayList
+            for ($k = $s0; $k -le $e0; $k++) {
+                if ($addedByFile[$f].Contains($k)) { [void]$tl.Add($raw[$k]); continue }
+                if ($raw[$k] -notmatch '^\s*(//.*)?$|^\s*(Конец\w*|Иначе|Возврат[^;]*)\s*;?\s*(//.*)?$') { $isNew = $false }
+            }
+            $tt = Get-AzCleanText ($tl -join "`n")   # задетые строки - вопросы описи только по ним (или по новому методу)
             $ann = @(); $k = $s0 - 1; while ($k -ge 0 -and $raw[$k] -match '^\s*&') { $ann += $raw[$k].Trim(); $k-- }
             $body = Get-AzCleanText (($raw[$s0..$e0]) -join "`n")
             $hdrText = ($raw[$s0..([Math]::Min($e0, $s0 + 5))] -join ' ')
@@ -171,9 +198,10 @@ function Get-AzInventory([string]$wt, $addedByFile) {
             # прав (!214, !198, !162) и запись в журнал (источник текста: маска до обрезки, !223).
             if (-not $isTest) {
                 $srv = ($kind -eq 'форма' -and @($ann | Where-Object { $_ -match '^&НаСервере' }).Count) -or ($exp -and $kind -ne 'форма')
-                if ($srv -and ($sign -contains 'запись' -or $sign -contains 'запрос' -or $sign -contains 'привилегированный режим' -or $sign -contains 'чтение объекта') -and $sign -notcontains 'проверка прав') {
+                $accTouched = $isNew -or $tt -match 'Новый\s+Запрос|\.Выполнить(Пакет\w*)?\s*\(|\.ПолучитьОбъект\s*\(|\.НайтиПо\w+\s*\(|\.Записать\s*\(|УстановитьПривилегированныйРежим|\)\s*Экспорт|&НаСервере'
+                if ($srv -and $accTouched -and ($sign -contains 'запись' -or $sign -contains 'запрос' -or $sign -contains 'привилегированный режим' -or $sign -contains 'чтение объекта') -and $sign -notcontains 'проверка прав') {
                     [void]$ask.Add("  - ${f}:$($s0 + 1) $name - доступ к данным с сервера без проверки прав в методе: где проверяется право (вызывающий, роль, ПравоДоступа)? (опись, №186)") }
-                if ($sign -contains 'журнал') { [void]$ask.Add("  - ${f}:$($s0 + 1) $name - запись в журнал: источник текста и маска номеров до обрезки (опись, №186)") }
+                if ($sign -contains 'журнал' -and ($isNew -or $tt -match 'ЗаписьЖурналаРегистрации|Лев\s*\(|Сред\s*\(|ПредставлениеОшибки|ОписаниеОшибки')) { [void]$ask.Add("  - ${f}:$($s0 + 1) $name - запись в журнал: источник текста и маска номеров до обрезки (опись, №186)") }
             }
             if ($isNew -and -not $exp -and -not $isTest -and $callsIn -eq 0 -and -not @($ann | Where-Object { $_ -notmatch '^&На' }).Count -and
                 $text -notmatch ('"' + [regex]::Escape($name) + '"')) {

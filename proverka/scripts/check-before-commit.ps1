@@ -265,8 +265,12 @@ else {
     $detail = $blocking | Select-Object -First 40 | ForEach-Object { "  - $($_.File):$($_.Line) $($_.Code) ($($_.Severity))" }
     # №185: остальные новые замечания - список, по которому ревьюер отвечает по каждой строке («исправлено» или «не ошибка: почему»).
     $nonBlock = @($new | Where-Object { $blocking -notcontains $_ } | Sort-Object File, Line)
-    if ($nonBlock.Count) { $detail = @($detail) + @("неблокирующие новые (ответ ревьюера по каждой): $($nonBlock.Count)") +
-        @($nonBlock | Select-Object -First 60 | ForEach-Object { "  · $($_.File):$($_.Line) $($_.Code) ($($_.Severity))" }) }
+    # №195: в рабочем коде - по строке, в тестах - по виду (числом): ответ ревьюера по каждой из сотен строк тестов невыполним
+    $nbWork = @($nonBlock | Where-Object { $_.File -notlike 'src/extensions/Buh42_CRM_Tests/*' })
+    $nbTest = @($nonBlock | Where-Object { $_.File -like 'src/extensions/Buh42_CRM_Tests/*' } | Group-Object Code | Sort-Object Count -Descending)
+    if ($nonBlock.Count) { $detail = @($detail) + @("неблокирующие новые: $($nonBlock.Count) (рабочий код $($nbWork.Count) - ответ ревьюера по каждой строке; тесты - по виду)") +
+        @($nbWork | Select-Object -First 60 | ForEach-Object { "  · $($_.File):$($_.Line) $($_.Code) ($($_.Severity))" }) +
+        @($nbTest | ForEach-Object { "  · тесты: $($_.Name) ×$($_.Count) ($((@($_.Group | ForEach-Object { $_.File.Split('/')[-3] + ':' + $_.Line } | Select-Object -First 3)) -join ', '))" }) }
     Step 'б. BSL LS' ($bslOk -and $blocking.Count -eq 0) (("файлов: $($bsl.Count); новых замечаний: $($new.Count), блокирующих: $($blocking.Count)" +
         $(if ($roots.Count) { "; с метаданными: $($roots -join ', ') ($($metaFiles.Count) файлов)" } else { '' }) +
         $(if ($copyFiles.Count) { "; без метаданных (проверки, которым нужна конфигурация, молчат): $($copyFiles.Count) файлов" + $(if ($OldBranch185 -and -not $BslWithMetadata) { ' - ветка начата до №185' } else { '' }) } else { '' }) +
@@ -712,7 +716,7 @@ foreach ($s in $multiStmts) {
     if ($c -match '""\s*\+\s*""' -and -not (& $seen 'склейка литералов')) { [void]$style.Add("$where склейка литералов через «+»") }
     $sa = @(Get-CallArgs $c 'СтрШаблон'); if (@($sa | Select-Object -Skip 1 | Where-Object { $_ -match 'НСтр\s*\(' }).Count) { [void]$stmtWarn.Add("$where НСтр аргументом СтрШаблон: одно предложение собрано из нескольких НСтр? (№171)") }
     $fa = @(Get-CallArgs $c 'СтрНайти'); if ($fa.Count -ge 4 -and $fa[3] -match '[+-]') { [void]$stmtWarn.Add("$where СтрНайти с позицией «$($fa[3].Trim())»: может быть 0 или больше длины? (№175)") }
-    if ($c -match '(?<![\wА-Яа-яЁё.])Лев\s*\([^;]*,\s*(\d{3,})\s*\)' -and [int]$Matches[1] -ge 100 -and $c -notmatch '(ТекстБезНомеров|ТекстОшибкиДляЖурнала|ТекстБезДлинныхЧисел|НачалоТекстаБезДлинныхЧисел)\s*\(') { [void]$stmtWarn.Add("$where обрезка Лев(..., $($Matches[1])) без маски номеров в операторе (О17)") }
+    if ($s.File -notlike 'src/extensions/Buh42_CRM_Tests/*' -and $c -match '(?<![\wА-Яа-яЁё.])Лев\s*\([^;]*,\s*(\d{3,})\s*\)' -and [int]$Matches[1] -ge 100 -and $c -notmatch '(ТекстБезНомеров|ТекстОшибкиДляЖурнала|ТекстБезДлинныхЧисел|НачалоТекстаБезДлинныхЧисел)\s*\(') { [void]$stmtWarn.Add("$where обрезка Лев(..., $($Matches[1])) без маски номеров в операторе (О17)") }
     if ($s.File -like 'src/extensions/Buh42_CRM_Tests/*') {
         if ($c -match 'ОжидаетЧто\s*\(.*ВыгрузитьЖурналРегистрации') { [void]$stmtWarn.Add("$where выгрузка журнала в аргументах проверки - только в ветке сбоя (№167)") }
         if ($c -match 'Пока\s.*Текущая(Универсальная)?Дата(Сеанса)?\s*\(') { [void]$stmtD8.Add("$where ожидание по времени в тесте - метка запуска и границы «до/после» вместо ожидания") }
@@ -862,7 +866,7 @@ $azFile = Join-Path $Tools 'analiz-pravki.ps1'
 $d10 = New-Object Collections.ArrayList; $d10w = New-Object Collections.ArrayList; $d11 = New-Object Collections.ArrayList; $azRows = @(); $azConds = @(); $azAsk = @(); $azOk = $false
 if (Test-Path -LiteralPath $azFile) {
     . $azFile
-    $azIndex = New-AzIndex $Worktree
+    $azIndex = New-AzIndex $Worktree @($addedByFile.Keys)   # №195: только модули в 3 переходах от задетых
     $azLoop = Find-AzLoopAccess $Worktree $addedByFile $azIndex
     foreach ($azx in $azLoop.Direct) { [void]$d10.Add($azx) }; foreach ($azx in $azLoop.Indirect) { [void]$d10w.Add($azx) }
     $azInv = Get-AzInventory $Worktree $addedByFile
@@ -884,7 +888,7 @@ foreach ($azx in $d10w) { [void]$warn6.Add("$azx (через функцию: р�
 # В остальных процедурах изменённых файлов то же - предупреждением д6.
 # <д7-начало> (этот блок читает и proverka/scripts/poisk-obrezki.ps1 - не переименовывать метки)
 $maskRx = '(ТекстБезНомеров|ТекстОшибкиДляЖурнала|ТекстБезДлинныхЧисел|НачалоТекстаБезДлинныхЧисел)\s*\('   # маски и единая функция маски и обрезки
-$cutRx = '(?<![\wА-Яа-яЁё.])(Лев|Сред|Прав)\s*\([^;]*?,\s*\d+\s*\)'
+$cutRx = '(?<![\wА-Яа-яЁё.])(Лев|Сред|Прав)\s*\([^;]*?,\s*([1-9]\d+)\s*\)'   # №195: длина от 10 - Лев(Части[И], 1) берёт знак, а не обрезает текст
 $sinkRx = '(?<![\wА-Яа-яЁё])(ВызватьИсключение|ЗаписьЖурналаРегистрации|Вызвать(Неожиданный|Ошибку)[\wА-Яа-яЁё]*)(?![\wА-Яа-яЁё])|^\s*[\wА-Яа-яЁё.]*(Ошибк|Причин)[\wА-Яа-яЁё]*\s*='   # и присваивание тексту ошибки или причине
 $cutBad = New-Object Collections.ArrayList; $cutWarn = New-Object Collections.ArrayList
 $touched = @{}
@@ -985,7 +989,7 @@ Step 'д8. Журнал и ожидания в тестах, история ре
 Step 'д10. Обращения к базе и сервисам в цикле' ($azOk -and $d10.Count -eq 0) $(if (-not $azOk) { "нет файла $azFile - шаг не выполнен" } elseif ($d10.Count) { "прямых обращений в цикле: $($d10.Count) (пакетом до цикла; исключение - «// обращение в цикле: <опрос клиентских баз | листание страниц>, предел N» у заголовка цикла и строка в постановке)`n" + (@($d10 | Select-Object -First 30) -join "`n") + $(if ($d10w.Count) { "`nчерез функцию (д6): $($d10w.Count)" } else { '' }) } else { 'нет' + $(if ($d10w.Count) { "; через вызванную функцию - $($d10w.Count), в д6" } else { '' }) })
 Step 'д11. Опись изменённых методов' ($azOk -and $d11.Count -eq 0) $(if (-not $azOk) { "нет файла $azFile - шаг не выполнен" } else { "методов: $($azRows.Count) (ревьюер дополняет: точка входа, кто вызывает, куда уходит текст)" +
     $(if ($d11.Count) { "`nновые методы без вызова: $($d11.Count)`n" + ($d11 -join "`n") } else { '' }) + "`n| метод | новый | вид модуля | признаки | вызовов в модуле |`n|---|---|---|---|---|`n" +
-    ((@($azRows | Select-Object -First 80 | ForEach-Object { "| $($_.File):$($_.Line) $($_.Name) | $(if ($_.New) { 'да' } else { 'изменён' }) | $($_.Kind) | $($_.Signs) | $($_.CallsInModule) |" })) -join "`n") })
+    ((@(@($azRows | Sort-Object { $_.File -like 'src/extensions/Buh42_CRM_Tests/*' }) | Select-Object -First 80 | ForEach-Object { "| $($_.File):$($_.Line) $($_.Name) | $(if ($_.New) { 'да' } else { 'изменён' }) | $($_.Kind) | $($_.Signs) | $($_.CallsInModule) |" })) -join "`n") })
 Step 'д9. Выполнение кода строкой' ($d9.Count -eq 0) $(if ($d9.Count) { "найдено: $($d9.Count) (только с согласия пользователя: комментарий «// выполнение кода строкой: согласовано пользователем <когда>»)`n" + (@($d9 | Select-Object -First 30) -join "`n") } else { 'нет' })
 
 # --- (д3) ID элементов форм (журнал процесса №124): две ветки берут один и тот же «следующий свободный» ID, git сливает
