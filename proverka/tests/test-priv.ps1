@@ -41,6 +41,32 @@ Check 'принятое названо в отчёте' (@($pa).Count -eq 2 -and
 $FeatureJournal = ''
 $r = Run
 Check 'без журнала фичи - блокирует' ($r -contains 'SetPrivilegedMode:3')
+# №200: пустое «Исключение» по решению пользователя - тот же порядок (комментарий у строки, выше или ниже; журнал - «исключени»).
+$f = 'src/configuration/CommonModules/П/Ext/Module.bsl'
+New-Item -ItemType Directory -Force (Split-Path (Join-Path $Worktree $f)) | Out-Null
+[IO.File]::WriteAllLines((Join-Path $Worktree $f), @(
+    'Процедура П()',
+    '	Попытка',
+    '		Сделать();',
+    '	Исключение',
+    '		// пустое исключение: сбой уборки не мешает ответу, решение пользователя №15',
+    '	КонецПопытки;',
+    '	Попытка',
+    '		Сделать();',
+    '	Исключение',
+    '		// пустое исключение: сбой уборки не мешает ответу, решение пользователя №13',
+    '	КонецПопытки;',
+    '	Попытка Сделать(); Исключение КонецПопытки;',
+    'КонецПроцедуры'), (New-Object Text.UTF8Encoding $true))
+$FeatureJournal = Join-Path $Worktree 'j.md'
+[IO.File]::AppendAllLines($FeatureJournal, [string[]]@('| 15 | 26.12 | пустое исключение при уборке оставить | п. 7 | вы | действует |'))
+$script:blocking = @(4, 9, 12 | ForEach-Object { [pscustomobject]@{ File = $f; Line = $_; Code = 'EmptyCodeBlock'; Severity = 'Warning' } })
+. ([scriptblock]::Create($blk))
+$r = @($blocking | ForEach-Object { "$($_.Code):$($_.Line)" })
+Check 'пустое исключение: решение пользователя строкой ниже - не блокирует' ($r -notcontains 'EmptyCodeBlock:4')
+Check 'пустое исключение: решение Claude (№13) - блокирует' ($r -contains 'EmptyCodeBlock:9')
+Check 'пустое исключение без комментария - блокирует' ($r -contains 'EmptyCodeBlock:12')
+Check 'принятое пустое исключение названо в отчёте' (@($privAccepted | Where-Object { $_ -match ':4 EmptyCodeBlock .*№15' }).Count -eq 1)
 Remove-Item -Recurse -Force $Worktree
 if ($fail) { exit 1 }
 'все проверки прошли'

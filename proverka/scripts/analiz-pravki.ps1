@@ -4,6 +4,7 @@
 # тест - proverka/tests/test-analiz-pravki.ps1. Строки кода в отчёт не пишутся: файл, строка, вид находки.
 
 $AzW = '[\wА-Яа-яЁё]'
+$AzOkRx = '//\s*обращение в цикле:\s*(опрос клиентских баз|листание страниц)\s*,\s*предел\s+\d+'
 # Менеджеры объектов: «Справочники.Х.Метод(» ведёт в модуль менеджера Х.
 $AzManagers = @{ 'Catalogs' = 'Справочники'; 'Documents' = 'Документы'; 'InformationRegisters' = 'РегистрыСведений'; 'AccumulationRegisters' = 'РегистрыНакопления';
     'Reports' = 'Отчеты'; 'DataProcessors' = 'Обработки'; 'ChartsOfCharacteristicTypes' = 'ПланыВидовХарактеристик'; 'BusinessProcesses' = 'БизнесПроцессы'; 'Tasks' = 'Задачи' }
@@ -65,7 +66,8 @@ function Add-AzModule([string]$wt, [string[]]$files, [string]$key, $common, $idx
     $called = New-Object 'Collections.Generic.HashSet[string]'
     foreach ($f in $files) {
         $full = Join-Path $wt $f; if (-not (Test-Path -LiteralPath $full)) { continue }
-        $clean = Get-AzCleanText ([IO.File]::ReadAllText($full))
+        # №200: пометка исключения д10 у цикла переживает очистку комментариев - меткой «АзРазрешено»
+        $clean = Get-AzCleanText ([regex]::Replace([IO.File]::ReadAllText($full), $AzOkRx + '[^\r\n]*', ' АзРазрешено '))
         foreach ($mm in [regex]::Matches($clean, "(?ms)^[ \t]*(?:Асинх[ \t]+)?(?:Процедура|Функция)[ \t]+($AzW+)[ \t]*\((.*?)^[ \t]*Конец(?:Процедуры|Функции)")) {
             $name = $mm.Groups[1].Value.ToLower(); $body = $mm.Groups[2].Value
             $nd = Get-AzNotDbVars $body
@@ -74,12 +76,35 @@ function Add-AzModule([string]$wt, [string[]]$files, [string]$key, $common, $idx
                 foreach ($st in ($body -split ';')) { $dk = Get-AzDirectKind $st $nd; if ($dk) { [void]$direct.Add($dk) } }
             }
             foreach ($c in (Get-AzCalls $body $key $common)) { if (-not ($c[0] -eq $key -and $c[1] -eq $name)) { [void]$calls.Add($c); [void]$called.Add($c[0]) } }
+            $lp = Get-AzLoopParts $body $key $common $nd
             $mk = "$key|$name"
-            if ($idx.ContainsKey($mk)) { foreach ($d in $direct) { [void]$idx[$mk].Direct.Add($d) }; $idx[$mk].Calls.AddRange($calls) }
-            else { $idx[$mk] = [pscustomobject]@{ Key = $key; Name = $mm.Groups[1].Value; Rel = $f; Direct = $direct; Calls = $calls; Level = -1; Via = $null } }
+            if ($idx.ContainsKey($mk)) { foreach ($d in $direct) { [void]$idx[$mk].Direct.Add($d) }; $idx[$mk].Calls.AddRange($calls); foreach ($d in $lp.Direct) { [void]$idx[$mk].LoopDirect.Add($d) }; $idx[$mk].LoopCalls.AddRange($lp.Calls) }
+            else { $idx[$mk] = [pscustomobject]@{ Key = $key; Name = $mm.Groups[1].Value; Rel = $f; Direct = $direct; Calls = $calls; Level = -1; Via = $null
+                LoopDirect = $lp.Direct; LoopCalls = $lp.Calls; LoopHit = '' } }
         }
     }
     return , $called
+}
+
+# №200: обращения внутри циклов метода (вне цикла с пометкой исключения): прямые виды и вызовы. Тело режется на операторы
+# по «;», «Цикл» и «КонецЦикла»; заголовок цикла считается снаружи (выполняется один раз).
+function Get-AzLoopParts([string]$body, [string]$key, $common, [string[]]$nd) {
+    $dir = New-Object 'Collections.Generic.HashSet[string]'; $calls = New-Object Collections.ArrayList
+    $depth = 0; $okDepth = -1; $last = 0
+    foreach ($m in [regex]::Matches($body, "(?<![\wА-Яа-яЁё])(КонецЦикла|Цикл)(?![\wА-Яа-яЁё])|;")) {
+        $chunk = $body.Substring($last, $m.Index - $last); $last = $m.Index + $m.Length
+        if ($m.Value -eq 'Цикл') {
+            $eol = $body.IndexOf("`n", $last); $tail = if ($eol -ge 0) { $body.Substring($last, $eol - $last) } else { $body.Substring($last) }
+            if ($okDepth -lt 0 -and ($chunk + $tail) -match 'АзРазрешено') { $okDepth = $depth }
+        }
+        if ($depth -gt 0 -and $okDepth -lt 0 -and $key -notmatch 'повтисп') {
+            $dk = Get-AzDirectKind $chunk $nd; if ($dk) { [void]$dir.Add($dk) }
+            foreach ($c in (Get-AzCalls $chunk $key $common)) { [void]$calls.Add($c) }
+        }
+        if ($m.Value -eq 'Цикл') { $depth++ }
+        elseif ($m.Value -eq 'КонецЦикла') { if ($depth -gt 0) { $depth-- }; if ($okDepth -ge 0 -and $depth -le $okDepth) { $okDepth = -1 } }
+    }
+    return [pscustomobject]@{ Direct = $dir; Calls = $calls }
 }
 
 function New-AzIndex([string]$wt, [object]$startFiles = $null) {
@@ -91,7 +116,7 @@ function New-AzIndex([string]$wt, [object]$startFiles = $null) {
     }
     $done = New-Object 'Collections.Generic.HashSet[string]'
     if ($null -eq $startFiles) { $wave = @($byKey.Keys); $hops = 0 }
-    else { $wave = @(@($startFiles) | ForEach-Object { Get-AzModuleKey $_ } | Sort-Object -Unique); $hops = 3 }
+    else { $wave = @(@($startFiles) | ForEach-Object { Get-AzModuleKey $_ } | Sort-Object -Unique); $hops = 4 }   # №200: 4 - цикл в вызываемом на 2 уровня
     for ($h = 0; $h -le $hops -and $wave.Count; $h++) {
         $next = New-Object 'Collections.Generic.HashSet[string]'
         foreach ($k in $wave) {
@@ -107,6 +132,11 @@ function New-AzIndex([string]$wt, [object]$startFiles = $null) {
             foreach ($c in $v.Calls) { $t = $idx["$($c[0])|$($c[1])"]; if ($t -and $t.Level -eq $d - 1) { $v.Level = $d; $v.Via = $t; break } }
         }
     }
+    # №200: метод с циклом, в котором обращение к базе или сервису (прямо или через функцию уровня 0-2)
+    foreach ($v in $idx.Values) {
+        if ($v.LoopDirect.Count) { $v.LoopHit = (@($v.LoopDirect) -join ', '); continue }
+        foreach ($c in $v.LoopCalls) { $t = $idx["$($c[0])|$($c[1])"]; if ($t -and $t.Level -ge 0) { $v.LoopHit = 'через ' + (Get-AzChain $t); break } }
+    }
     return [pscustomobject]@{ Methods = $idx; Common = $common; Modules = $done.Count }
 }
 
@@ -121,7 +151,7 @@ function Get-AzChain($m) {
 # строке заголовка цикла или строкой выше.
 function Find-AzLoopAccess([string]$wt, $addedByFile, $index) {
     $direct = New-Object Collections.ArrayList; $indirect = New-Object Collections.ArrayList
-    $okRx = '//\s*обращение в цикле:\s*(опрос клиентских баз|листание страниц)\s*,\s*предел\s+\d+'
+    $okRx = $AzOkRx
     foreach ($f in @($addedByFile.Keys)) {
         if ($f -like 'src/extensions/Buh42_CRM_Tests/*' -or $f -like 'src/extensions/YAXUNIT/*') { continue }
         $full = Join-Path $wt $f; if (-not (Test-Path -LiteralPath $full)) { continue }
@@ -149,6 +179,42 @@ function Find-AzLoopAccess([string]$wt, $addedByFile, $index) {
         }
     }
     return [pscustomobject]@{ Direct = $direct; Indirect = $indirect }
+}
+
+# №200 (!223, !233, !246): задетый метод рабочего кода сам или через вызов на 1-2 уровня доходит до цикла с обращением к базе
+# или сервису, хотя строки цикла не задеты, - предупреждение: правка сделала цикл частью нового пути. Свой цикл метода
+# с задетыми строками уже разобран Find-AzLoopAccess - не повторяется.
+function Find-AzReachLoops([string]$wt, $addedByFile, $index, $already) {
+    $res = New-Object Collections.ArrayList
+    foreach ($f in @($addedByFile.Keys | Sort-Object)) {
+        if ($f -like 'src/extensions/Buh42_CRM_Tests/*' -or $f -like 'src/extensions/YAXUNIT/*') { continue }
+        $full = Join-Path $wt $f; if (-not (Test-Path -LiteralPath $full)) { continue }
+        $raw = [IO.File]::ReadAllLines($full); $key = Get-AzModuleKey $f
+        for ($i = 0; $i -lt $raw.Count; $i++) {
+            if ($raw[$i] -notmatch '^\s*(Асинх\s+)?(Процедура|Функция)\s+([\wА-Яа-яЁё]+)\s*\(') { continue }
+            $name = $Matches[3]; $s0 = $i; $e0 = $i; while ($e0 + 1 -lt $raw.Count -and $raw[$e0] -notmatch '^\s*Конец(Процедуры|Функции)') { $e0++ }
+            $i = $e0
+            $touched = $false; for ($k = $s0; $k -le $e0; $k++) { if ($addedByFile[$f].Contains($k)) { $touched = $true; break } }
+            $me = $index.Methods["$key|$($name.ToLower())"]; if (-not $touched -or -not $me) { continue }
+            $own = @(@($already) | Where-Object { $_ -match "^  - $([regex]::Escape($f)):(\d+) " -and [int]$Matches[1] -ge $s0 + 1 -and [int]$Matches[1] -le $e0 + 1 }).Count
+            if ($me.LoopHit -and -not $own) { [void]$res.Add("  - ${f}:$($s0 + 1) $name - цикл в самом методе (строки цикла не задеты): $($me.LoopHit)"); continue }
+            $seen = New-Object 'Collections.Generic.HashSet[string]'; [void]$seen.Add("$key|$($name.ToLower())")
+            $wave = @(@($me.Calls) | ForEach-Object { , @($_[0], $_[1], (($_[0] -replace '^(common|manager|file):', '') + '.' + $_[1])) })
+            $found = $null
+            for ($d = 1; $d -le 2 -and -not $found -and $wave.Count; $d++) {
+                $next = @()
+                foreach ($c in $wave) {
+                    $ck = "$($c[0])|$($c[1])"; if (-not $seen.Add($ck)) { continue }
+                    $t = $index.Methods[$ck]; if (-not $t) { continue }
+                    if ($t.LoopHit) { $found = "$($c[2]) [цикл: $($t.LoopHit)]"; break }
+                    foreach ($cc in $t.Calls) { $next += , @($cc[0], $cc[1], ($c[2] + ' -> ' + ($cc[0] -replace '^(common|manager|file):', '') + '.' + $cc[1])) }
+                }
+                $wave = $next
+            }
+            if ($found) { [void]$res.Add("  - ${f}:$($s0 + 1) $name вызывает метод с циклом, в котором обращение к базе или сервису: $found") }
+        }
+    }
+    return , $res
 }
 
 # Опись изменённых методов (Р2): признаки каждого нового и изменённого метода; механическое нарушение - новый
@@ -201,7 +267,8 @@ function Get-AzInventory([string]$wt, $addedByFile) {
                 $accTouched = $isNew -or $tt -match 'Новый\s+Запрос|\.Выполнить(Пакет\w*)?\s*\(|\.ПолучитьОбъект\s*\(|\.НайтиПо\w+\s*\(|\.Записать\s*\(|УстановитьПривилегированныйРежим|\)\s*Экспорт|Запрос\w*\.Текст\s*=|\.УстановитьПараметр\s*\(|\.Выбрать\s*\(' -or ($tl -join "`n") -match '(?m)^\s*\|'   # задета строка текста запроса
                 if ($srv -and $accTouched -and ($sign -contains 'запись' -or $sign -contains 'запрос' -or $sign -contains 'привилегированный режим' -or $sign -contains 'чтение объекта') -and $sign -notcontains 'проверка прав') {
                     [void]$ask.Add("  - ${f}:$($s0 + 1) $name - доступ к данным с сервера без проверки прав в методе: где проверяется право (вызывающий, роль, ПравоДоступа)? (опись, №186)") }
-                if ($sign -contains 'журнал' -and ($isNew -or $tt -match 'ЗаписьЖурналаРегистрации|Лев\s*\(|Сред\s*\(|ПредставлениеОшибки|ОписаниеОшибки')) { [void]$ask.Add("  - ${f}:$($s0 + 1) $name - запись в журнал: источник текста и маска номеров до обрезки (опись, №186)") }
+                # №200: маска номеров в методе есть (ТекстБезНомеров и др.) - вопрос не задаётся: порядок маски и обрезки проверяет д7
+                if ($sign -contains 'журнал' -and $body -notmatch '(ТекстБезНомеров|ТекстОшибкиДляЖурнала|ТекстБезДлинныхЧисел|НачалоТекстаБезДлинныхЧисел)\s*\(' -and ($isNew -or $tt -match 'ЗаписьЖурналаРегистрации|Лев\s*\(|Сред\s*\(|ПредставлениеОшибки|ОписаниеОшибки')) { [void]$ask.Add("  - ${f}:$($s0 + 1) $name - запись в журнал: источник текста и маска номеров до обрезки (опись, №186)") }
             }
             if ($isNew -and -not $exp -and -not $isTest -and $callsIn -eq 0 -and -not @($ann | Where-Object { $_ -notmatch '^&На' }).Count -and
                 $text -notmatch ('"' + [regex]::Escape($name) + '"')) {
@@ -229,7 +296,8 @@ function Get-AzConditions([string]$wt, $addedByFile) {
             elseif ($st.Code -match '\?\s*\(') { $cond = $st.Code }
             if (-not $cond) { continue }
             $n = [regex]::Matches($cond, '(?<![\wА-Яа-яЁё])(И|ИЛИ|AND|OR)(?![\wА-Яа-яЁё])', 'IgnoreCase').Count
-            if ($n -ge 1) { [void]$res.Add([pscustomobject]@{ File = $f; Start = $st.Start + 1; End = $st.End + 1; Signs = $n + 1 }) }
+            # №200: порча нужна каждому задетому условию (простому - одна строка), кроме «Пока Истина» и подобных
+            if ($cond.Trim() -notmatch '^(Истина|Ложь|True|False)$') { [void]$res.Add([pscustomobject]@{ File = $f; Start = $st.Start + 1; End = $st.End + 1; Signs = $n + 1 }) }
         }
     }
     return , $res

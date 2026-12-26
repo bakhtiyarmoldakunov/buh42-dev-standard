@@ -161,5 +161,30 @@ Check 'внешний вызов в транзакции - вопрос, пос�
 Check '&Вместо без ПродолжитьВызов - вопрос, с ним - нет' ($sa -match 'Module\.bsl:13 Б_Записать' -and $sa -notmatch 'Б_Прочитать')
 $abf3 = @{ $sm = (New-Object 'Collections.Generic.HashSet[int]') }; [void]$abf3[$sm].Add(17)
 Check 'незадетые методы - без вопросов' (((Get-AzStandardAsks $wt $abf3) -join ' ') -notmatch 'Module\.bsl:(5|8|13) ')
+# №200: задетый метод доходит до цикла с обращением, хотя строки цикла не задеты (!223, !233, !246)
+Put 'src/configuration/CommonModules/Р1/Ext/Module.bsl' @(
+    'Функция ВсеБазы(С) Экспорт', '	Для Каждого Б Из С Цикл', '		Р = ОднаБаза(Б);', '	КонецЦикла;', 'КонецФункции',   # 1-5 цикл -> уровень 0
+    'Функция ОднаБаза(Б)', '	Возврат Транспорт.ВызватьИнструмент(Б, "x");', 'КонецФункции',                              # 6-8
+    'Функция Помеченная(С) Экспорт', '	// обращение в цикле: опрос клиентских баз, предел 50 (до 50 баз)', '	Для Каждого Б Из С Цикл', '		Р = ОднаБаза(Б);', '	КонецЦикла;', 'КонецФункции',  # 9-14
+    'Функция Обёртка(С) Экспорт', '	Возврат ВсеБазы(С);', 'КонецФункции')                                                  # 15-17
+$rm = 'src/configuration/CommonModules/Р2/Ext/Module.bsl'
+Put $rm @(
+    'Функция Изменённая(С) Экспорт', '	Х = 1;', '	Возврат Р1.Обёртка(С);', 'КонецФункции',                       # 1-4: через 2 уровня
+    'Функция СвойЦикл(С) Экспорт', '	Х = 2;', '	Для Каждого Э Из С Цикл', '		О = Э.ПолучитьОбъект();', '	КонецЦикла;', 'КонецФункции',   # 5-10: свой незадетый цикл
+    'Функция ПоПомеченной(С) Экспорт', '	Х = 3;', '	Возврат Р1.Помеченная(С);', 'КонецФункции',                  # 11-14: цикл с пометкой
+    'Функция НеЗадета(С) Экспорт', '	Возврат Р1.ВсеБазы(С);', 'КонецФункции')                                     # 15-17
+& git -C $wt add -A; & git -C $wt -c user.email=t@t -c user.name=t commit -q -m t3
+$abfR = @{ $rm = (New-Object 'Collections.Generic.HashSet[int]') }; foreach ($q in 1, 5, 11) { [void]$abfR[$rm].Add($q) }
+$idxR = New-AzIndex $wt @($abfR.Keys)
+$laR = Find-AzLoopAccess $wt $abfR $idxR
+$rr = (Find-AzReachLoops $wt $abfR $idxR (@($laR.Direct) + @($laR.Indirect))) -join "`n"
+Check 'цикл в вызываемом через 2 уровня - предупреждение' ($rr -match 'Module\.bsl:1 Изменённая .*Р1\.обёртка -> Р1\.всебазы \[цикл: через')
+Check 'свой незадетый цикл с чтением объекта - предупреждение' ($rr -match 'Module\.bsl:5 СвойЦикл - цикл в самом методе .*чтение объекта')
+Check 'цикл с пометкой исключения - без предупреждения' ($rr -notmatch 'ПоПомеченной')
+Check 'незадетый метод - без предупреждения' ($rr -notmatch 'НеЗадета')
+$abfR2 = @{ $rm = (New-Object 'Collections.Generic.HashSet[int]') }; [void]$abfR2[$rm].Add(7)
+$laR2 = Find-AzLoopAccess $wt $abfR2 $idxR
+$rr2 = Find-AzReachLoops $wt $abfR2 $idxR (@($laR2.Direct) + @($laR2.Indirect))
+Check 'задетая строка цикла уже в д10 - второй раз не пишется' ($laR2.Direct.Count -eq 1 -and @($rr2).Count -eq 0)
 Remove-Item -Recurse -Force $wt -ErrorAction SilentlyContinue
 if ($fail) { "провалено: $fail"; exit 1 } else { 'все проверки прошли'; exit 0 }

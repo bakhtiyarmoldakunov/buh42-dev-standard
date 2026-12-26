@@ -236,13 +236,26 @@ else {
     if ($roots.Count) { & git -C $Worktree worktree remove --force $oldWt 2>$null | Out-Null; & git -C $Worktree worktree prune 2>$null | Out-Null }
     # Новое замечание - сверх числа таких же (файл, правило, текст) в версии базы.
     $new = New-Object Collections.ArrayList
+    # <б-задетые-начало>
+    # №200: строки, задетые диффом (по файлам, с 1). Сверх числа старых новыми считаются замечания на задетых строках, а не
+    # первые по порядку: иначе старое замечание ниже по файлу выдавалось новым (!222, АрхивДокументов 7730, 7850, 8552).
+    $touchB = @{}; $tcur = ''
+    foreach ($l in @(Invoke-GitText @('diff', '-U0', '--no-color', $Base))) {
+        if ($l -match '^\+\+\+ b/(.*)$') { $tcur = $Matches[1]; $touchB[$tcur] = New-Object 'Collections.Generic.HashSet[int]'; continue }
+        if ($tcur -and $l -match '^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))?') {
+            $ts = [int]$Matches[1]; $tn = if ($Matches[2]) { [int]$Matches[2] } else { 1 }
+            for ($q = $ts; $q -lt $ts + $tn; $q++) { [void]$touchB[$tcur].Add($q) } }
+    }
     if ($diag.ContainsKey('new')) {
         foreach ($k in $diag['new'].Keys) {
             $was = if ($diag['old'] -and $diag['old'].ContainsKey($k)) { $diag['old'][$k].Count } else { 0 }
-            $items = @($diag['new'][$k] | Sort-Object Line)   # №189: без @() одиночное замечание в PowerShell 5.1 без Count - терялось
+            $tk = $touchB[$k.Split('|')[0]]
+            # №189: без @() одиночное замечание в PowerShell 5.1 без Count - терялось; №200: незадетые строки - первыми (их «съедают» старые)
+            $items = @($diag['new'][$k] | Sort-Object @{ Expression = { if ($tk -and $tk.Contains([int]$_.Line)) { 1 } else { 0 } } }, Line)
             if ($items.Count -gt $was) { $items | Select-Object -Skip $was | ForEach-Object { [void]$new.Add([pscustomobject]@{ File = $k.Split('|')[0]; Line = $_.Line; Code = $_.Code; Severity = $_.Severity; Msg = $_.Msg }) } }
         }
     }
+    # <б-задетые-конец>
     # Блокируют существенные правила (ошибки, сложность, запросы в цикле, неиспользуемое, исключения, привилегированный
     # режим, области, журнал); оформление и документирование - в отчете, но не блокируют. В тестах синтетические
     # «секреты» (UsingHardcodeSecretInformation) - не блокируют. Форма без Form.xml рядом: реквизиты формы анализатор
@@ -257,10 +270,29 @@ else {
     # ревьюер обязан ответить по каждой строке (е2 сверяет ответ в отчётах кругов). Две из них включены в настройке.
     $answerRequired = @('IsInRoleMethod', 'FieldsFromJoinsWithoutIsNull', 'SelectTopWithoutOrderBy', 'LogicalOrInJoinQuerySection', 'RefOveruse',
         'QueryNestedFieldsByDot', 'MissingTempStorageDeletion', 'UnusedLocalMethod', 'UsingCancelParameter')
-    $script:bslAsk = @($new | Where-Object { $_.Code -in $answerRequired } | Sort-Object File, Line | ForEach-Object { "  - $($_.File):$($_.Line) $($_.Code): ответ ревьюера обязателен - исправить или «не ошибка: почему» (№187)" })
+    # №200: в тестах вложенные поля через точку и РольДоступна - не вопрос ревьюеру (данные теста, роль проверяет сам тест).
+    $script:bslAsk = @($new | Where-Object { $_.Code -in $answerRequired -and -not ($_.Code -in @('QueryNestedFieldsByDot', 'IsInRoleMethod') -and $_.File -like 'src/extensions/Buh42_CRM_Tests/*') } | Sort-Object File, Line | ForEach-Object { "  - $($_.File):$($_.Line) $($_.Code): ответ ревьюера обязателен - исправить или «не ошибка: почему» (№187)" })
     $blocking = @($new | Where-Object { ($_.Code -in $substantial -or ($_.Severity -eq 'Error')) -and $_.Code -notin $answerRequired -and
         -not ($_.Code -eq 'UsingHardcodeSecretInformation' -and $_.File -like 'src/extensions/Buh42_CRM_Tests/*') -and
         -not ($_.Code -eq 'UnusedLocalVariable' -and $_.File -like '*/Form/Module.bsl') })
+    # <б-ложные-начало>
+    # №200 (ложные блоки по 8 запросам 26.12): в тестах PairingBrokenTransaction, если пара (Отменить/ЗафиксироватьТранзакцию) есть в модуле (в другом методе теста, !222);
+    # UnusedLocalVariable на счётчике цикла «Для Сч = 1 По N Цикл» (повтор N раз, !236, !238); MethodSize метода, тело которого -
+    # один литерал (строки «|» не считаются, остальных строк кода не больше 2). Они уходят в неблокирующие (ответ по строке).
+    $falseB = @($blocking | Where-Object {
+        $bf = Join-Path $Worktree $_.File; $bl = if (Test-Path -LiteralPath $bf) { [IO.File]::ReadAllLines($bf) } else { @() }
+        if ($_.Code -eq 'PairingBrokenTransaction') { $_.File -like 'src/extensions/Buh42_CRM_Tests/*' -and ($bl -join "`n") -match '(ОтменитьТранзакцию|ЗафиксироватьТранзакцию)\s*\(' }
+        elseif ($_.Code -eq 'UnusedLocalVariable' -and $_.Line -le $bl.Count) {
+            $vn = [regex]::Match([string]$_.Msg, '"([^"]+)"').Groups[1].Value
+            $bl[$_.Line - 1] -match ('^\s*Для\s+' + $(if ($vn) { [regex]::Escape($vn) } else { '[\wА-Яа-яЁё]+' }) + '\s*=') }
+        elseif ($_.Code -eq 'MethodSize' -and $_.Line -le $bl.Count) {
+            $mc = 0; $q = $_.Line
+            while ($q -lt $bl.Count -and $bl[$q] -notmatch '^\s*Конец(Функции|Процедуры)') {
+                if ($bl[$q] -notmatch '^\s*($|//|\|)') { $mc++ }; $q++ }
+            $mc -le 2 }
+        else { $false } })
+    if ($falseB.Count) { $blocking = @($blocking | Where-Object { $falseB -notcontains $_ }) }
+    # <б-ложные-конец>
     # <недоступ-начало>
     # №199: метод платформы «доступен с версии X» при режиме совместимости ниже - не блок, если тот же метод уже есть в рабочем
     # коде базы ($Base, без тестов): он там работает; ответ ревьюера обязателен (на проде та же платформа?). Иначе - блок.
@@ -277,27 +309,34 @@ else {
     # №198: привилегированный режим, который прямо требует подтверждённая постановка, - только по решению пользователя (права):
     # у строки или строкой выше «// привилегированный режим: постановка <пункт>, решение пользователя №N», и в журнале фичи
     # (-FeatureJournal) строка №N с «вы», «действует» и словом «привилегирован». Решение Claude исключением не считается.
+    # №200: так же пустое «Исключение» (EmptyCodeBlock), которое пользователь решил оставить: «// пустое исключение: <причина>,
+    # решение пользователя №N» у строки, строкой выше или ниже (целиком комментарий), в журнале фичи - «исключени».
     $privAccepted = New-Object Collections.ArrayList
-    foreach ($b in @($blocking | Where-Object { $_.Code -eq 'SetPrivilegedMode' })) {
-        $pl = @(); $pf = Join-Path $Worktree $b.File
-        if (Test-Path -LiteralPath $pf) {   # своя строка и строка выше, только если она целиком комментарий (не хвост соседнего вызова)
-            $all = [IO.File]::ReadAllLines($pf); if ($b.Line -le $all.Count) { $pl = @($all[$b.Line - 1]) }
-            if ($b.Line -ge 2 -and $all[$b.Line - 2] -match '^\s*//') { $pl += $all[$b.Line - 2] } }
-        $pm = [regex]::Match(($pl -join "`n"), '//\s*привилегированный режим:\s*постановка\s+[^,\r\n]{2,},\s*решение пользователя\s*№\s*(\d+)')
-        if (-not $pm.Success -or -not $FeatureJournal -or -not (Test-Path -LiteralPath $FeatureJournal)) { continue }
-        $jn = $pm.Groups[1].Value
-        $jr = @(Get-Content -LiteralPath $FeatureJournal -Encoding UTF8 | Where-Object { $_ -match "^\|\s*$jn\s*\|" })
-        if ($jr.Count -and $jr[0] -match '\|\s*вы\b' -and $jr[0] -match '\|\s*действует' -and $jr[0] -match 'привилегирован') {
-            [void]$privAccepted.Add("  - $($b.File):$($b.Line) SetPrivilegedMode - по решению пользователя №$jn (журнал фичи)") }
+    $udRules = @(@{ Code = 'SetPrivilegedMode'; Rx = '//\s*привилегированный режим:\s*постановка\s+[^,\r\n]{2,},\s*решение пользователя\s*№\s*(\d+)'; Word = 'привилегирован'; Below = $false },
+        @{ Code = 'EmptyCodeBlock'; Rx = '//\s*пустое исключение:\s*[^,\r\n]{5,},\s*решение пользователя\s*№\s*(\d+)'; Word = 'исключени'; Below = $true })
+    foreach ($ur in $udRules) {
+        foreach ($b in @($blocking | Where-Object { $_.Code -eq $ur.Code })) {
+            $pl = @(); $pf = Join-Path $Worktree $b.File
+            if (Test-Path -LiteralPath $pf) {   # своя строка и соседняя, только если она целиком комментарий (не хвост соседнего вызова)
+                $all = [IO.File]::ReadAllLines($pf); if ($b.Line -le $all.Count) { $pl = @($all[$b.Line - 1]) }
+                if ($b.Line -ge 2 -and $all[$b.Line - 2] -match '^\s*//') { $pl += $all[$b.Line - 2] }
+                if ($ur.Below -and $b.Line -lt $all.Count -and $all[$b.Line] -match '^\s*//') { $pl += $all[$b.Line] } }
+            $pm = [regex]::Match(($pl -join "`n"), $ur.Rx)
+            if (-not $pm.Success -or -not $FeatureJournal -or -not (Test-Path -LiteralPath $FeatureJournal)) { continue }
+            $jn = $pm.Groups[1].Value
+            $jr = @(Get-Content -LiteralPath $FeatureJournal -Encoding UTF8 | Where-Object { $_ -match "^\|\s*$jn\s*\|" })
+            if ($jr.Count -and $jr[0] -match '\|\s*вы\b' -and $jr[0] -match '\|\s*действует' -and $jr[0] -match $ur.Word) {
+                [void]$privAccepted.Add("  - $($b.File):$($b.Line) $($ur.Code) - по решению пользователя №$jn (журнал фичи)") }
+        }
     }
     if ($privAccepted.Count) { $blocking = @($blocking | Where-Object { $k = "  - $($_.File):$($_.Line) $($_.Code)"; -not @($privAccepted | Where-Object { $_.StartsWith($k + ' ') }).Count }) }
     # <прив-конец>
     $lines = $new | Group-Object Code | Sort-Object Count -Descending | ForEach-Object { "$($_.Name): $($_.Count)" }
     $detail = $blocking | Select-Object -First 40 | ForEach-Object { "  - $($_.File):$($_.Line) $($_.Code) ($($_.Severity))" }
     # №185: остальные новые замечания - список, по которому ревьюер отвечает по каждой строке («исправлено» или «не ошибка: почему»).
-    $privKeys = @($privAccepted | ForEach-Object { ($_ -split ' SetPrivilegedMode')[0] })   # принятые - своим списком, не среди неблокирующих
-    $nonBlock = @($new | Where-Object { $blocking -notcontains $_ -and -not ($_.Code -eq 'SetPrivilegedMode' -and $privKeys -contains "  - $($_.File):$($_.Line)") } | Sort-Object File, Line)
-    if ($privAccepted.Count) { $detail = @($detail) + @("привилегированный режим по решению пользователя (ревьюер сверяет с постановкой): $($privAccepted.Count)") + @($privAccepted) }
+    $privKeys = @($privAccepted | ForEach-Object { ($_ -split ' - по решению')[0] })   # принятые - своим списком, не среди неблокирующих
+    $nonBlock = @($new | Where-Object { $blocking -notcontains $_ -and $privKeys -notcontains "  - $($_.File):$($_.Line) $($_.Code)" } | Sort-Object File, Line)
+    if ($privAccepted.Count) { $detail = @($detail) + @("по решению пользователя (привилегированный режим, пустое исключение; ревьюер сверяет с постановкой и журналом): $($privAccepted.Count)") + @($privAccepted) }
     # №195: в рабочем коде - по строке, в тестах - по виду (числом): ответ ревьюера по каждой из сотен строк тестов невыполним
     $nbWork = @($nonBlock | Where-Object { $_.File -notlike 'src/extensions/Buh42_CRM_Tests/*' })
     $nbTest = @($nonBlock | Where-Object { $_.File -like 'src/extensions/Buh42_CRM_Tests/*' } | Group-Object Code | Sort-Object Count -Descending)
@@ -596,6 +635,65 @@ Step 'д. Запрещенное в диффе' $dOk $dText
 # не выгружается цепочкой Выполнить().Выгрузить()/Выбрать() - сначала проверка Пустой(); текст с переменной - СтрШаблон;
 # литералы не склеиваются; решение не принимается сравнением со строкой (№131); запуск клиента 1С - с -Off (№136).
 # Текст строк в отчет не пишется.
+# <д6-ложные-начало>
+# №200: признаки ложных предупреждений д2а и д6 (разбор 8 запросов 26.12). Каждая функция отвечает «да, не предупреждать».
+# Числовое имя: начинается с безопасного корня или кончается им (ОбщаяСумма); короткие счётчики - только целым словом.
+$d6Num = '(Сумм|Количеств|Итог|Сч[её]тчик|Индекс|Размер|Длин|Смещени|Остат|Лимит|Порог|Процент|Ширин|Высот|Секунд|Минут)'
+$d6NumWord = '^(Сч|Инд|Поз|Н|К|Кол|Шаг|Всего|Позиция|Номер|НомерСтроки|Сдвиг)$'
+$d6Cache = @{}
+function Read-D6Lines([string]$rel) {
+    if (-not $d6Cache.ContainsKey($rel)) { $fp = Join-Path $Worktree $rel; $d6Cache[$rel] = if (Test-Path -LiteralPath $fp) { [IO.File]::ReadAllLines($fp) } else { @() } }
+    return , $d6Cache[$rel]
+}
+function Test-D6NumPlus([string]$code) {
+    # «+» сложение чисел: у каждого «+» хотя бы один операнд - числовое имя (Сумма, Количество, Индекс...) или числовая функция.
+    $ms = [regex]::Matches($code, '([\wА-Яа-яЁё.]+(\([^()]*\))?)\s*\+\s*([\wА-Яа-яЁё.]+(\([^()]*\))?)')
+    if (-not $ms.Count) { return $false }
+    foreach ($m in $ms) {
+        $l = $m.Groups[1].Value; $r = $m.Groups[3].Value
+        $isNum = { param($t) $tail = ($t -replace '\(.*$', '').Split('.')[-1]
+            $tail -match "^$d6Num" -or $tail -match "$d6Num(а|ы|ов|ей|и|е|я)?$" -or $tail -match $d6NumWord -or
+                $t -match '^(СтрДлина|Число|Макс|Мин|Окр|Цел|Год|Месяц|День|Час|Минута|Секунда|СтрЧислоВхождений|СтрНайти)\s*\(' -or $t -match '\.Количество\s*\(' }
+        if (-not ((& $isNum $l) -or (& $isNum $r))) { return $false }
+    }
+    return $true
+}
+function Test-D6FullSentences([string]$text) {
+    # НСтр аргументом СтрШаблон - готовое предложение (кончается . ! ?): одно предложение из кусков не собирается.
+    $ns = @([regex]::Matches($text, 'НСтр\s*\(\s*"ru\s*=\s*''([^'']*)''') | ForEach-Object { $_.Groups[1].Value })
+    if ($text -match 'СтрШаблон\s*\(\s*НСтр\s*\(') { $ns = @($ns | Select-Object -Skip 1) }
+    return ($ns.Count -gt 0 -and @($ns | Where-Object { $_.TrimEnd() -notmatch '[.!?]$' }).Count -eq 0)
+}
+function Test-D6PosGuard([string[]]$ls, [int]$ln, [string]$pos) {
+    # Позиция СтрНайти уже ограничена условием рядом (строка вызова и 6 строк выше): Если/?(/Пока с её именем и сравнением.
+    $v = [regex]::Match($pos, '[A-Za-zА-Яа-яЁё_][\wА-Яа-яЁё]*').Value; if (-not $v) { return $false }
+    $vr = "(?<![\wА-Яа-яЁё.])$([regex]::Escape($v))(?![\wА-Яа-яЁё])"
+    for ($k = [Math]::Max(0, $ln - 7); $k -le [Math]::Min($ls.Count - 1, $ln - 1); $k++) {
+        $t = $ls[$k] -replace '"[^"]*"', '""' -replace '//.*$', ''
+        if ($t -match '(Если|ИначеЕсли|Пока|\?\s*\()' -and $t -match $vr -and $t -match '(<=|>=|<>|<|>)') { return $true } }
+    return $false
+}
+function Test-D6CreatedObj([string[]]$ls, [int]$ln) {
+    # ПолучитьОбъект() у ссылки, которую тест создал сам: в том же методе выше переменная присвоена из Создать...() или <Объект>.Ссылка.
+    if ($ln -lt 1 -or $ln -gt $ls.Count) { return $false }
+    $m = [regex]::Match($ls[$ln - 1], '([\wА-Яа-яЁё]+)\.ПолучитьОбъект\s*\('); if (-not $m.Success) { return $false }
+    $v = [regex]::Escape($m.Groups[1].Value)
+    for ($k = $ln - 2; $k -ge 0 -and $ls[$k] -notmatch '^\s*(Асинх\s+)?(Процедура|Функция)\s'; $k--) {
+        if ($ls[$k] -match "^\s*$v\s*=\s*[^;]*(Создать[\wА-Яа-яЁё]*\s*\(|\.Ссылка\s*;)") { return $true } }
+    return $false
+}
+function Test-D6SessionFilter([string[]]$ls, [int]$ln) {
+    # Выгрузка журнала с отбором по своему сеансу (строка вызова и 15 строк выше): чужие записи не засчитываются.
+    for ($k = [Math]::Max(0, $ln - 16); $k -le [Math]::Min($ls.Count - 1, $ln - 1); $k++) {
+        if ($ls[$k] -notmatch '^\s*//' -and $ls[$k] -match '(Сеанс\w*\s*=|"Сеанс"|НомерСеансаИнформационнойБазы\s*\()') { return $true } }
+    return $false
+}
+function Test-D6ConsumerNamed([string[]]$desc, [string]$name) {
+    # Новая экспортная без вызова: описание называет метод в строке с запросом, который начнёт его вызывать (!N или «следующий запрос/итерация»).
+    return @($desc | Where-Object { $_ -match "(?<![\wА-Яа-яЁё])$([regex]::Escape($name))(?![\wА-Яа-яЁё])" -and
+        $_ -match '(?i)(![0-9]+|следующ\w*\s+(запрос|итераци))' }).Count -gt 0
+}
+# <д6-ложные-конец>
 $style = New-Object Collections.ArrayList
 $plusWarn = New-Object Collections.ArrayList
 # «ё» в строке (теста или рабочего кода) допустима только внутри литералов и только в словах, которые уже есть в рабочем
@@ -708,7 +806,7 @@ foreach ($a in $added) {
         if ($code -match ('\+\s*(\?\(\s*)?(?<![\wА-Яа-яЁё.])' + $fn + '\s*\(') -or
             $code -match ('(?<![\wА-Яа-яЁё.])' + $fn + '\s*\([^()]*(\([^()]*\)[^()]*)*\)\s*\+')) {
             [void]$style.Add("$where склейка строки через «+» рядом со строковой функцией")
-        } elseif ($code -match '[\wА-Яа-яЁё)\]]\s*\+\s*[\wА-Яа-яЁё(?]' -and $code -notmatch '(\+\s*\d)|(\d\s*\+)') {
+        } elseif ($code -match '[\wА-Яа-яЁё)\]]\s*\+\s*[\wА-Яа-яЁё(?]' -and $code -notmatch '(\+\s*\d)|(\d\s*\+)' -and -not (Test-D6NumPlus $code)) {
             [void]$plusWarn.Add("$where «+» между значениями: склейка или сложение чисел")
         }
     }
@@ -747,8 +845,9 @@ foreach ($s in $multiStmts) {
     $seen = { param($msg) @($lineHits | Where-Object { $_ -like "*$msg*" }).Count -gt 0 }
     if ($c -match '""\s*\+\s*[^\s"]' -or $c -match '[\wА-Яа-яЁё)\]]\s*\+\s*""') { if (-not (& $seen 'склейка текста с переменной')) { [void]$style.Add("$where склейка текста с переменной (нужен СтрШаблон)") } }
     if ($c -match '""\s*\+\s*""' -and -not (& $seen 'склейка литералов')) { [void]$style.Add("$where склейка литералов через «+»") }
-    $sa = @(Get-CallArgs $c 'СтрШаблон'); if (@($sa | Select-Object -Skip 1 | Where-Object { $_ -match 'НСтр\s*\(' }).Count) { [void]$stmtWarn.Add("$where НСтр аргументом СтрШаблон: одно предложение собрано из нескольких НСтр? (№171)") }
-    $fa = @(Get-CallArgs $c 'СтрНайти'); if ($fa.Count -ge 4 -and $fa[3] -match '[+-]') { [void]$stmtWarn.Add("$where СтрНайти с позицией «$($fa[3].Trim())»: может быть 0 или больше длины? (№175)") }
+    $sa = @(Get-CallArgs $c 'СтрШаблон'); if ($s.File -notlike 'src/extensions/Buh42_CRM_Tests/*' -and -not (Test-D6FullSentences $c) -and @($sa | Select-Object -Skip 1 | Where-Object { $_ -match 'НСтр\s*\(' }).Count) { [void]$stmtWarn.Add("$where НСтр аргументом СтрШаблон: одно предложение собрано из нескольких НСтр? (№171)") }
+    $fa = @(Get-CallArgs $c 'СтрНайти'); if ($s.File -notlike 'src/extensions/Buh42_CRM_Tests/*' -and $fa.Count -ge 4 -and $fa[3] -match '[+-]' -and
+        -not (Test-D6PosGuard (Read-D6Lines $s.File) ($s.Start) $fa[3])) { [void]$stmtWarn.Add("$where СтрНайти с позицией «$($fa[3].Trim())»: может быть 0 или больше длины? (№175)") }
     if ($s.File -notlike 'src/extensions/Buh42_CRM_Tests/*' -and $c -match '(?<![\wА-Яа-яЁё.])Лев\s*\([^;]*,\s*(\d{3,})\s*\)' -and [int]$Matches[1] -ge 100 -and $c -notmatch '(ТекстБезНомеров|ТекстОшибкиДляЖурнала|ТекстБезДлинныхЧисел|НачалоТекстаБезДлинныхЧисел)\s*\(') { [void]$stmtWarn.Add("$where обрезка Лев(..., $($Matches[1])) без маски номеров в операторе (О17)") }
     if ($s.File -like 'src/extensions/Buh42_CRM_Tests/*') {
         if ($c -match 'ОжидаетЧто\s*\(.*ВыгрузитьЖурналРегистрации') { [void]$stmtWarn.Add("$where выгрузка журнала в аргументах проверки - только в ветке сбоя (№167)") }
@@ -819,7 +918,7 @@ Step 'д5. Размер запроса' $sizeOk $sizeText
 
 # --- (д6) предупреждения для ревью (№154): не блокируют, каждое разбирает итоговое ревью.
 $warn6 = New-Object Collections.ArrayList
-foreach ($w in @($longNstr) + @($stmtWarn)) { [void]$warn6.Add($w) }
+foreach ($w in @($stmtWarn)) { [void]$warn6.Add($w) }   # №200: длинная строка с одним НСтр (17а) разрешена - не предупреждение
 $sizeTestAdd = 0; $sizeTestDel = 0
 foreach ($l in (Invoke-GitText @('diff', '--numstat', $mb, '--', 'src/extensions/Buh42_CRM_Tests/'))) {
     $c = $l -split "`t"; if ($c.Count -ge 3 -and $c[2] -like '*.bsl' -and $c[0] -match '^\d+$') { $sizeTestAdd += [int]$c[0]; $sizeTestDel += [int]$c[1] }
@@ -835,6 +934,9 @@ foreach ($a in $added) {
     # (д8, №171) Журнал регистрации в тестах читается только общим помощником модуля ТестыMCP (свой сеанс, прирост «после минус до»):
     # прямой вызов в другом модуле тестов засчитывает чужие записи (!223, !236).
     if ($a[0] -like 'src/extensions/Buh42_CRM_Tests/*.bsl' -and $a[0] -notmatch '/CommonModules/ТестыMCP/' -and $a[2] -notmatch '^\s*//' -and $a[2] -match 'ВыгрузитьЖурналРегистрации\s*\(') {
+        # №200: с отбором по своему сеансу рядом - предупреждение (прирост «после минус до» ревьюер сверяет сам)
+        if (Test-D6SessionFilter (Read-D6Lines $a[0]) ([int]$a[1])) {
+            [void]$warn6.Add("  - $($a[0]):$($a[1]) журнал в тесте напрямую с отбором по сеансу: прирост «после минус до»? Лучше помощник ТестыMCP"); continue }
         [void]$d8.Add("  - $($a[0]):$($a[1]) журнал регистрации в тесте напрямую - только помощником ТестыMCP (свой сеанс, прирост)") }
     if ($a[0] -match '/CommonModules/ТестыMCP/' -and $a[2] -match 'ВыгрузитьЖурналРегистрации\s*\(' -and $a[2] -notmatch 'Сеанс|Метк') {
         [void]$warn6.Add("  - $($a[0]):$($a[1]) выгрузка журнала: отбор по сеансу или метке запуска (фоновое задание) задан? (№171, №173)") }
@@ -856,17 +958,18 @@ foreach ($a in $added) {
         }
     }
     # СтрНайти с начальной позицией-выражением (№175): позиция обязана быть 1..длина, иначе «Недопустимое значение параметра».
-    if ($a[0] -like 'src/*.bsl' -and $a[0] -notlike 'src/extensions/YAXUNIT/*' -and $a[2] -notmatch '^\s*//' -and $a[2] -match 'СтрНайти\s*\(') {
+    if ($a[0] -like 'src/*.bsl' -and $a[0] -notlike 'src/extensions/YAXUNIT/*' -and $a[0] -notlike 'src/extensions/Buh42_CRM_Tests/*' -and $a[2] -notmatch '^\s*//' -and $a[2] -match 'СтрНайти\s*\(') {
         $rest = $a[2].Substring($a[2].IndexOf('СтрНайти')); $dep = 0; $args4 = @(''); $q = $false
         foreach ($ch in $rest.Substring($rest.IndexOf('(') + 1).ToCharArray()) {
             if ($ch -eq '"') { $q = -not $q } elseif (-not $q) { if ($ch -eq '(') { $dep++ } elseif ($ch -eq ')') { if ($dep -eq 0) { break }; $dep-- } elseif ($ch -eq ',' -and $dep -eq 0) { $args4 += ''; continue } }
             $args4[-1] += $ch }
-        if ($args4.Count -ge 4 -and $args4[3] -match '[+-]') { [void]$warn6.Add("  - $($a[0]):$($a[1]) СтрНайти с позицией «$($args4[3].Trim())»: может быть 0 или больше длины? Тест, где знак последний и где его нет (№175)") }
+        if ($args4.Count -ge 4 -and $args4[3] -match '[+-]' -and -not (Test-D6PosGuard (Read-D6Lines $a[0]) ([int]$a[1]) $args4[3])) { [void]$warn6.Add("  - $($a[0]):$($a[1]) СтрНайти с позицией «$($args4[3].Trim())»: может быть 0 или больше длины? Тест, где знак последний и где его нет (№175)") }
     }
     # Одно предложение из нескольких НСтр (№171): НСтр аргументом СтрШаблон.
-    if ($a[0] -like 'src/*.bsl' -and $a[2] -match 'СтрШаблон\s*\(.*,\s*НСтр\s*\(') { [void]$warn6.Add("  - $($a[0]):$($a[1]) НСтр аргументом СтрШаблон: одно предложение собрано из нескольких НСтр? (№171)") }
+    if ($a[0] -like 'src/*.bsl' -and $a[0] -notlike 'src/extensions/Buh42_CRM_Tests/*' -and $a[2] -match 'СтрШаблон\s*\(.*,\s*НСтр\s*\(' -and -not (Test-D6FullSentences $a[2])) { [void]$warn6.Add("  - $($a[0]):$($a[1]) НСтр аргументом СтрШаблон: одно предложение собрано из нескольких НСтр? (№171)") }
     # Тест меняет данные, которые не создавал? (№170)
-    if ($a[0] -like 'src/extensions/Buh42_CRM_Tests/*.bsl' -and $a[2] -notmatch '^\s*//' -and $a[2] -match '\.ПолучитьОбъект\s*\(\s*\)') {
+    if ($a[0] -like 'src/extensions/Buh42_CRM_Tests/*.bsl' -and $a[2] -notmatch '^\s*//' -and $a[2] -match '\.ПолучитьОбъект\s*\(\s*\)' -and
+        -not (Test-D6CreatedObj (Read-D6Lines $a[0]) ([int]$a[1]))) {
         [void]$warn6.Add("  - $($a[0]):$($a[1]) ПолучитьОбъект() в тесте: объект создан этим тестом? Чужие данные только читать") }
     # Журнал регистрации в тестах выгружается только при сбое (№166): вызов в аргументах проверки выполняется и при успехе.
     if ($a[0] -like 'src/extensions/Buh42_CRM_Tests/*.bsl' -and $a[2] -match 'ОжидаетЧто\s*\(.*ВыгрузитьЖурналРегистрации') {
@@ -874,15 +977,16 @@ foreach ($a in $added) {
     if ($a[0] -notlike 'src/*.bsl' -or $a[0] -like 'src/extensions/Buh42_CRM_Tests/*') { continue }
     $text = $a[2].TrimEnd("`r")
     # Обрезка чужого текста без маски номеров: маска - раньше обрезки (О17).
-    if ($text -notmatch '^\s*//' -and $text -match '(?<![\wА-Яа-яЁё.])Лев\s*\([^;]*,\s*(\d{3,})\s*\)' -and [int]$Matches[1] -ge 100 -and $text -notmatch 'ТекстБезНомеров') {
-        [void]$warn6.Add("  - $($a[0]):$($a[1]) обрезка Лев(..., $($Matches[1])) без ТекстБезНомеров в строке: маска раньше обрезки? (О17)")
+    if ($text -notmatch '^\s*//' -and $text -match '(?<![\wА-Яа-яЁё.])Лев\s*\([^;]*,\s*(\d{3,})\s*\)' -and [int]$Matches[1] -ge 100 -and $text -notmatch '(ТекстБезНомеров|ТекстОшибкиДляЖурнала|ТекстБезДлинныхЧисел|НачалоТекстаБезДлинныхЧисел)\s*\(') {
+        [void]$warn6.Add("  - $($a[0]):$($a[1]) обрезка Лев(..., $($Matches[1])) без маски номеров в строке: маска раньше обрезки? (О17)")
     }
     if ($text -match '^\s*(Функция|Процедура)\s+([\wА-Яа-яЁё]+)\s*\(.*\)\s*Экспорт') { [void]$newExports.Add(@($a[0], $a[1], $Matches[2])) }
 }
+$mrDesc = if ($MrDescription -and (Test-Path -LiteralPath $MrDescription)) { @(Get-Content -LiteralPath $MrDescription -Encoding UTF8) } else { @() }
 foreach ($e in $newExports) {
     $hits = @(& git -c core.quotepath=off -C $Worktree grep -n -w -F -e $e[2] -- 'src/' ':!src/extensions/Buh42_CRM_Tests/' ':!src/extensions/YAXUNIT/' 2>$null |
         Where-Object { $_ -notmatch '^\s*[^:]+:\d+:\s*//' -and $_ -notmatch '(Функция|Процедура)\s+' + [regex]::Escape($e[2]) + '\s*\(' })
-    if (-not $hits.Count) { [void]$warn6.Add("  - $($e[0]):$($e[1]) новая экспортная $($e[2]) без вызова в рабочем коде: вызовет следующий запрос - назвать его в описании; экспорт ради теста запрещён") }
+    if (-not $hits.Count -and -not (Test-D6ConsumerNamed $mrDesc $e[2])) { [void]$warn6.Add("  - $($e[0]):$($e[1]) новая экспортная $($e[2]) без вызова в рабочем коде: вызовет следующий запрос - назвать его в описании; экспорт ради теста запрещён") }
 }
 if ($MrDescription -and (Test-Path -LiteralPath $MrDescription)) {
     $dl = @(Get-Content -LiteralPath $MrDescription -Encoding UTF8 -TotalCount 40)
@@ -893,18 +997,21 @@ if ($MrDescription -and (Test-Path -LiteralPath $MrDescription)) {
 if ($MrDescription -and (Test-Path -LiteralPath $MrDescription)) {
     $dlN = 0
     foreach ($dlx in @(Get-Content -LiteralPath $MrDescription -Encoding UTF8)) { $dlN++
-        if ($dlx -notmatch '(?i)ограничени|не проверен|не покрыт' -or $dlx -match '(?i)решени\w* пользовател|пользователь (решил|сказал|согласил)|по слову пользователя') { continue }
+        if ($dlx -notmatch '(?i)(?<![\wА-Яа-яЁё])(ограничени[еяйю]\w*|не проверен\w*|не покрыт\w*)' -or
+            $dlx -match '(?i)решени\w*\s+(пользовател|вы\b)|пользователь (решил|сказал|согласил)|по слову пользователя|вы (решили|согласились|сказали)|журнал\w*\s+(фичи\s+)?№\s*\d') { continue }
         $q = $dlx.Trim(); if ($q.Length -gt 120) { $q = $q.Substring(0, 120) + '…' }   # обрезка своего текста: цитата описания в отчёт
         [void]$warn6.Add("  - описание, строка ${dlN}: «$q» - «ограничение» или «не проверено» без решения пользователя: находку закрывает правка с тестом или строка решения пользователя (№65, №186, №199)") }
 }
 # --- (д10, д11) разбор правки (№186): обращения в цикле, опись изменённых методов; функции - analiz-pravki.ps1 рядом со скриптом.
 $azFile = Join-Path $Tools 'analiz-pravki.ps1'
-$d10 = New-Object Collections.ArrayList; $d10w = New-Object Collections.ArrayList; $d11 = New-Object Collections.ArrayList; $azRows = @(); $azConds = @(); $azAsk = @(); $azOk = $false
+$d10 = New-Object Collections.ArrayList; $d10w = New-Object Collections.ArrayList; $azReach = @(); $d11 = New-Object Collections.ArrayList; $azRows = @(); $azConds = @(); $azAsk = @(); $azOk = $false
 if (Test-Path -LiteralPath $azFile) {
     . $azFile
     $azIndex = New-AzIndex $Worktree @($addedByFile.Keys)   # №195: только модули в 3 переходах от задетых
     $azLoop = Find-AzLoopAccess $Worktree $addedByFile $azIndex
     foreach ($azx in $azLoop.Direct) { [void]$d10.Add($azx) }; foreach ($azx in $azLoop.Indirect) { [void]$d10w.Add($azx) }
+    # №200: задетый метод доходит до цикла с обращением (свой незадетый цикл или в вызываемом на 1-2 уровня) - предупреждение
+    $azReach = Find-AzReachLoops $Worktree $addedByFile $azIndex (@($azLoop.Direct) + @($azLoop.Indirect))
     $azInv = Get-AzInventory $Worktree $addedByFile
     $azRows = @($azInv.Rows); foreach ($azx in $azInv.Unused) { [void]$d11.Add($azx) }
     $azStd = Get-AzStandardAsks $Worktree $addedByFile   # ArrayList: через переменную, @(функция) дал бы массив из одного списка
@@ -918,6 +1025,7 @@ if (Test-Path -LiteralPath $azFile) {
     $azOk = $true
 }
 foreach ($azx in $d10w) { [void]$warn6.Add("$azx (через функцию: ревьюер считает ошибкой без пометки исключения, №186)") }
+foreach ($azx in @($azReach)) { if ($azx) { [void]$warn6.Add("$azx (д10: пакетом до цикла или пометка исключения у цикла; ревьюер отвечает, №200)") } }
 # --- (д7) обрезка текста, уходящего в исключение или журнал, без маски номеров (№166, №168; повтор О17 в !223).
 # В каждой процедуре, которую задел дифф (старый код в ней - тоже, №156), ищется обрезка Лев/Сред/Прав(..., <число>) любой длины:
 #   - внутри оператора (до «;», строки-продолжения склеиваются) с ВызватьИсключение, ЗаписьЖурналаРегистрации, обёртками
@@ -976,7 +1084,7 @@ foreach ($f in $touched.Keys) {
     }
 }
 # <д7-конец>
-foreach ($w in $cutWarn) { [void]$warn6.Add("$w (процедура не задета запросом, О17)") }
+# №200: обрезка в незадетой процедуре - не предупреждение запроса (старый код вне задачи: poisk-obrezki.ps1, долг №22); число - в шаге д7.
 $cutBad = @($cutBad | Sort-Object -Unique)
 # --- (д9) выполнение кода строкой (№185, мера М2): Выполнить(...)/Вычислить(...) в задетых операторах рабочего кода. Метод объекта
 # (Запрос.Выполнить()) и объявление своего метода с таким именем - не находка. Анализатор с этим не помогает: проверка
@@ -1025,7 +1133,7 @@ if ($OldBranch -or $OldBranch185) {
 $w6Text = "предупреждений: $($warn6.Count)"
 if ($warn6.Count) { $w6Text += "`n" + (($warn6 | Select-Object -First 40) -join "`n") }
 Step 'д6. Предупреждения для ревью (не блокируют)' $true $w6Text
-Step 'д7. Обрезка без маски номеров' ($cutBad.Count -eq 0) $(if ($cutBad.Count) { "найдено: $($cutBad.Count) (маска номеров до обрезки или единая функция маски и обрезки; не чужой текст - комментарий «// обрезка своего текста: <почему>»)`n" + ($cutBad -join "`n") } else { 'нет' })
+Step 'д7. Обрезка без маски номеров' ($cutBad.Count -eq 0) $($(if ($cutWarn.Count) { "в незадетых процедурах (вне запроса, долг №22): $($cutWarn.Count); " } else { '' }) + $(if ($cutBad.Count) { "найдено: $($cutBad.Count) (маска номеров до обрезки или единая функция маски и обрезки; не чужой текст - комментарий «// обрезка своего текста: <почему>»)`n" + ($cutBad -join "`n") } else { 'нет' }))
 Step 'д8. Журнал и ожидания в тестах, история ревью в комментариях' ($d8.Count -eq 0) $(if ($d8.Count) { "найдено: $($d8.Count)`n" + (@($d8 | Select-Object -First 30) -join "`n") } else { 'нет' })
 Step 'д10. Обращения к базе и сервисам в цикле' ($azOk -and $d10.Count -eq 0) $(if (-not $azOk) { "нет файла $azFile - шаг не выполнен" } elseif ($d10.Count) { "прямых обращений в цикле: $($d10.Count) (пакетом до цикла; исключение - «// обращение в цикле: <опрос клиентских баз | листание страниц>, предел N» у заголовка цикла и строка в постановке)`n" + (@($d10 | Select-Object -First 30) -join "`n") + $(if ($d10w.Count) { "`nчерез функцию (д6): $($d10w.Count)" } else { '' }) } else { 'нет' + $(if ($d10w.Count) { "; через вызванную функцию - $($d10w.Count), в д6" } else { '' }) })
 Step 'д11. Опись изменённых методов' ($azOk -and $d11.Count -eq 0) $(if (-not $azOk) { "нет файла $azFile - шаг не выполнен" } else { "методов: $($azRows.Count) (ревьюер дополняет: точка входа, кто вызывает, куда уходит текст)" +
@@ -1218,10 +1326,27 @@ if ($MutationTable) {
         # Признаки сложных условий (№186, мера А3): у нового условия из k признаков - k строк порчи на его строках, сверх предела 7.
         $condBad = if ($azConds.Count) { Test-AzConditionRows $azConds $rows } else { New-Object Collections.ArrayList }
         $condBlock = -not $OldBranch186
-        $mtOk = $hashOk -and $rows.Count -gt 0 -and $alive.Count -eq 0 -and $harmBad.Count -eq 0 -and (-not $condBlock -or $condBad.Count -eq 0)
+        # <порча-сдвиг-начало>
+        # №200 (повтор !223, !233, !237, !238: таблица от прежнего состояния кода): строка порчи указывает на строку кода (не пустую,
+        # не комментарий) в методе, который запрос задел сейчас; иначе таблица снята с другого кода - метка хеша без новой серии не спасает.
+        $staleRows = New-Object Collections.ArrayList
+        foreach ($r0 in $rows) {
+            if ($r0 -notmatch '^\s*\|\s*([^|\s]+\.bsl):(\d+)\s*\|') { continue }
+            $rf0 = $Matches[1]; $rl0 = [int]$Matches[2]; $ls0 = Read-D6Lines $rf0; $ok0 = $false
+            if ($addedByFile.ContainsKey($rf0) -and $rl0 -ge 1 -and $rl0 -le $ls0.Count -and $ls0[$rl0 - 1] -notmatch '^\s*($|//)') {
+                # строка в методе, который запрос задел (порча незадетой строки задетого метода и строк многострочного условия законна)
+                $q0 = $rl0 - 1; while ($q0 -gt 0 -and $ls0[$q0] -notmatch '^\s*(Асинх\s+)?(Процедура|Функция)\s') { $q0-- }
+                $e0 = $rl0 - 1; while ($e0 + 1 -lt $ls0.Count -and $ls0[$e0] -notmatch '^\s*Конец(Процедуры|Функции)') { $e0++ }
+                for ($k0 = $q0; $k0 -le $e0; $k0++) { if ($addedByFile[$rf0].Contains($k0)) { $ok0 = $true; break } }
+            }
+            if (-not $ok0) { [void]$staleRows.Add("  - ${rf0}:$rl0") }
+        }
+        # <порча-сдвиг-конец>
+        $mtOk = $hashOk -and $rows.Count -gt 0 -and $alive.Count -eq 0 -and $harmBad.Count -eq 0 -and (-not $condBlock -or ($condBad.Count -eq 0 -and $staleRows.Count -eq 0))
         $mtText = "файл: $MutationTable; строк порчи: $($rows.Count); выжило: $($alive.Count); метка состояния @$($StateHash.Substring(0, 8)): $(if ($hashOk) { 'есть' } else { 'НЕТ (таблица снята на другом состоянии или без метки)' })" +
             $(if ($alive.Count) { "`n" + (($alive | Select-Object -First 20) -join "`n") } else { '' }) +
             $(if ($harmBad.Count) { "`nбезвредная порча без разбора всех мест вызова (№182):`n" + ($harmBad -join "`n") } else { '' }) +
+            $(if ($staleRows.Count) { "`nстроки порчи не на задетых строках - таблица от другого состояния кода (№200)$(if (-not $condBlock) { ', ветка до проверки - не блокирует' }):`n" + (@($staleRows | Select-Object -First 20) -join "`n") } else { '' }) +
             $(if ($condBad.Count) { "`nусловия без порчи каждого признака (№186)$(if (-not $condBlock) { ', ветка до проверки - не блокирует' }):`n" + ($condBad -join "`n") } else { '' })
     }
 }

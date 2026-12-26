@@ -21,6 +21,7 @@ $Steps = [ordered]@{}; function Step([string]$name, [bool]$ok, [string]$text) { 
 $d8block = [regex]::Match($src, "(?s)\`$newExports = New-Object.*?(?=\r?\n    if \(\`$a\[0\] -notlike 'src/\*\.bsl')").Value + "`n}"
 $d7block = [regex]::Match($src, '(?s)# <д7-начало>[^\r\n]*\r?\n(.*?)# <д7-конец>').Groups[1].Value
 $tail = [regex]::Match($src, "(?s)\`$cutBad = @\(\`$cutBad \| Sort-Object -Unique\).*?Step 'д8[^\r\n]*").Value
+$d6f = [regex]::Match($src, '(?s)# <д6-ложные-начало>.*?# <д6-ложные-конец>').Value; . ([scriptblock]::Create($d6f))   # №200: признаки ложных
 $fail = 0
 foreach ($b in @($d8block, $d7block, $tail)) { if (-not $b.Trim()) { "FAIL: блок не найден в скрипте"; $fail++ } }
 . ([scriptblock]::Create($d8block)); . ([scriptblock]::Create($d7block)); . ([scriptblock]::Create($tail))

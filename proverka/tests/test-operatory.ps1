@@ -21,6 +21,7 @@ $Worktree = $tmp; $style = New-Object Collections.ArrayList; $plusWarn = New-Obj
 $added = @(); for ($i = 0; $i -lt $code.Count; $i++) { $added += , @('src/m/Module.bsl', ($i + 1), $code[$i]) }
 $b1 = [regex]::Match($src, '(?s)# Операторы BSL \(№179\).*?(?=\$longNstr = New-Object)').Value
 $b2 = [regex]::Match($src, '(?s)# Те же проверки по многострочным операторам \(№179\)\..*?(?=\$styleText = )').Value
+$d6f = [regex]::Match($src, '(?s)# <д6-ложные-начало>.*?# <д6-ложные-конец>').Value; . ([scriptblock]::Create($d6f))   # №200: признаки ложных
 $stmtWarn = New-Object Collections.ArrayList; $stmtD8 = New-Object Collections.ArrayList
 . ([scriptblock]::Create($b1)); . ([scriptblock]::Create($b2))
 $fail = 0; function Check([string]$n, [bool]$c) { if ($c) { "ok   $n" } else { "FAIL $n"; $script:fail++ } }
