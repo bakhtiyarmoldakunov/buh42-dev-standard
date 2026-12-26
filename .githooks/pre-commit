@@ -10,6 +10,11 @@ if git diff --cached --name-only | grep -q '^\.github/workflows/'; then
 fi
 for ps in pwsh powershell.exe powershell /tmp/pwsh/pwsh; do
   if command -v "$ps" >/dev/null 2>&1; then
+    # №204: правка скриптов проверки - сначала их тесты (иначе ошибка уходит в main и в копии раньше, чем покраснеет GitHub, №203)
+    if git diff --cached --name-only | grep -Eq '^(proverka|stend)/.*\.ps1$'; then
+      # переменные git хука (GIT_INDEX_FILE при commit -a) не передаются тестам: их игрушечные репозитории не трогают индекс коммита
+      (unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX; "$ps" -NoProfile -ExecutionPolicy Bypass -File "$root/proverka/scripts/run-tests.ps1") || { echo "тесты скриптов проверки не прошли - коммит остановлен"; exit 1; }
+    fi
     exec "$ps" -NoProfile -ExecutionPolicy Bypass -File "$root/proverka/scripts/check-standard.ps1" -Staged
   fi
 done

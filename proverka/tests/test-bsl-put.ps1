@@ -48,7 +48,7 @@ $asts = @{}; foreach ($f in $files) { $t = $null; $e = $null; $asts[$f.FullName]
 $wrapFns = New-Object 'Collections.Generic.HashSet[string]'
 foreach ($ast in $asts.Values) {
     foreach ($fd in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
-        if ($fd.Body.Extent.Text -match '(?m)^\s*return\s*,\s*\$') { [void]$wrapFns.Add($fd.Name.ToLower()) } } }
+        if ($fd.Body.Extent.Text -match '(?m)^[^#\r\n]*\breturn\s*,\s*[$@(]|Write-Output\s+-NoEnumerate') { [void]$wrapFns.Add($fd.Name.ToLower()) } } }
 foreach ($f in $files) {
     $ast = $asts[$f.FullName]
     foreach ($ae in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.ArrayExpressionAst] }, $true)) {
