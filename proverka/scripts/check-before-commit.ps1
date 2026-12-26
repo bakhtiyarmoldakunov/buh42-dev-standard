@@ -261,10 +261,31 @@ else {
     $blocking = @($new | Where-Object { ($_.Code -in $substantial -or ($_.Severity -eq 'Error')) -and $_.Code -notin $answerRequired -and
         -not ($_.Code -eq 'UsingHardcodeSecretInformation' -and $_.File -like 'src/extensions/Buh42_CRM_Tests/*') -and
         -not ($_.Code -eq 'UnusedLocalVariable' -and $_.File -like '*/Form/Module.bsl') })
+    # <прив-начало>
+    # №198: привилегированный режим, который прямо требует подтверждённая постановка, - только по решению пользователя (права):
+    # у строки или строкой выше «// привилегированный режим: постановка <пункт>, решение пользователя №N», и в журнале фичи
+    # (-FeatureJournal) строка №N с «вы», «действует» и словом «привилегирован». Решение Claude исключением не считается.
+    $privAccepted = New-Object Collections.ArrayList
+    foreach ($b in @($blocking | Where-Object { $_.Code -eq 'SetPrivilegedMode' })) {
+        $pl = @(); $pf = Join-Path $Worktree $b.File
+        if (Test-Path -LiteralPath $pf) {   # своя строка и строка выше, только если она целиком комментарий (не хвост соседнего вызова)
+            $all = [IO.File]::ReadAllLines($pf); if ($b.Line -le $all.Count) { $pl = @($all[$b.Line - 1]) }
+            if ($b.Line -ge 2 -and $all[$b.Line - 2] -match '^\s*//') { $pl += $all[$b.Line - 2] } }
+        $pm = [regex]::Match(($pl -join "`n"), '//\s*привилегированный режим:\s*постановка\s+[^,\r\n]{2,},\s*решение пользователя\s*№\s*(\d+)')
+        if (-not $pm.Success -or -not $FeatureJournal -or -not (Test-Path -LiteralPath $FeatureJournal)) { continue }
+        $jn = $pm.Groups[1].Value
+        $jr = @(Get-Content -LiteralPath $FeatureJournal -Encoding UTF8 | Where-Object { $_ -match "^\|\s*$jn\s*\|" })
+        if ($jr.Count -and $jr[0] -match '\|\s*вы\b' -and $jr[0] -match '\|\s*действует' -and $jr[0] -match 'привилегирован') {
+            [void]$privAccepted.Add("  - $($b.File):$($b.Line) SetPrivilegedMode - по решению пользователя №$jn (журнал фичи)") }
+    }
+    if ($privAccepted.Count) { $blocking = @($blocking | Where-Object { $k = "  - $($_.File):$($_.Line) $($_.Code)"; -not @($privAccepted | Where-Object { $_.StartsWith($k + ' ') }).Count }) }
+    # <прив-конец>
     $lines = $new | Group-Object Code | Sort-Object Count -Descending | ForEach-Object { "$($_.Name): $($_.Count)" }
     $detail = $blocking | Select-Object -First 40 | ForEach-Object { "  - $($_.File):$($_.Line) $($_.Code) ($($_.Severity))" }
     # №185: остальные новые замечания - список, по которому ревьюер отвечает по каждой строке («исправлено» или «не ошибка: почему»).
-    $nonBlock = @($new | Where-Object { $blocking -notcontains $_ } | Sort-Object File, Line)
+    $privKeys = @($privAccepted | ForEach-Object { ($_ -split ' SetPrivilegedMode')[0] })   # принятые - своим списком, не среди неблокирующих
+    $nonBlock = @($new | Where-Object { $blocking -notcontains $_ -and -not ($_.Code -eq 'SetPrivilegedMode' -and $privKeys -contains "  - $($_.File):$($_.Line)") } | Sort-Object File, Line)
+    if ($privAccepted.Count) { $detail = @($detail) + @("привилегированный режим по решению пользователя (ревьюер сверяет с постановкой): $($privAccepted.Count)") + @($privAccepted) }
     # №195: в рабочем коде - по строке, в тестах - по виду (числом): ответ ревьюера по каждой из сотен строк тестов невыполним
     $nbWork = @($nonBlock | Where-Object { $_.File -notlike 'src/extensions/Buh42_CRM_Tests/*' })
     $nbTest = @($nonBlock | Where-Object { $_.File -like 'src/extensions/Buh42_CRM_Tests/*' } | Group-Object Code | Sort-Object Count -Descending)
