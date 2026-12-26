@@ -2,7 +2,8 @@
 # Запуск: pwsh -File proverka/tests/test-check-standard.ps1 ; итог «все проверки прошли» или список провалов.
 $ErrorActionPreference = 'Stop'
 # №193: в Windows PowerShell 5.1 *-Content по умолчанию пишет ANSI (кириллица -> «?»), а вывод дочернего скрипта читается
-# в кодировке консоли - без этого случаи падали не из-за проверки, а из-за кодировки.
+# в кодировке консоли - без этого случаи падали не из-за проверки, а из-за кодировки. Хеш берётся только из своей строки:
+# при core.autocrlf=true (Windows) в вывод попадают предупреждения git.
 $PSDefaultParameterValues['*-Content:Encoding'] = 'UTF8'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 $script = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/check-standard.ps1'
@@ -19,7 +20,7 @@ function Case([string]$name, [string]$row, [string[]]$file, [int]$want, [int]$li
     git reset -q --hard
     foreach ($f in $file) { 1..$lines | ForEach-Object { Add-Content $f ("слово$_ " * $words) } }
     git add -A
-    $h = ((& $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Hash) -replace '^дифф: (\w+).*$', '$1')
+    $h = (@(& $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Hash 2>$null) -match '^дифф: ' | Select-Object -First 1) -replace '^дифф: (\w+).*$', '$1'
     if ($row) { Add-Content resheniya/process.md ($row -replace '\{H\}', $h) }
     git add -A
     $out = & $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Staged
@@ -61,7 +62,7 @@ Case 'скрипт проверки - правило' '' 'proverka/scripts/check
 # -Range: коммит с баллом проходит, следующий без строки - нет; хеш совпадает с оценкой в индексе
 git reset -q --hard
 Add-Content pravila/kod-1c.md 'c'; git add -A
-$h = ((& $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Hash) -replace '^дифф: (\w+).*$', '$1')
+$h = (@(& $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Hash 2>$null) -match '^дифф: ' | Select-Object -First 1) -replace '^дифф: (\w+).*$', '$1'
 Add-Content resheniya/process.md "| 2 | y | ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: $h |"; git add -A; git commit -qm ok
 Add-Content pravila/kod-1c.md 'd'; git commit -qam bad
 $out = & $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Range 'HEAD~2..HEAD'
@@ -75,8 +76,8 @@ Set-Content proverka/ekzamen/otchety/2026-12-26-a.md "задание: 00000000`n
 function Exam([string]$name, [string]$report, [int]$want, [string]$row = '', [int]$words = 5) {
     git reset -q --hard
     Add-Content pravila/kod-1c.md ('правило ' * $words); git add -A
-    $h = ((& $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Hash) -replace '^дифф: (\w+).*$', '$1')
-    $t = ((& $ps -NoProfile -File proverka/scripts/check-standard.ps1 -ExamHash) -replace '^задание: (\w+)$', '$1')
+    $h = (@(& $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Hash 2>$null) -match '^дифф: ' | Select-Object -First 1) -replace '^дифф: (\w+).*$', '$1'
+    $t = (@(& $ps -NoProfile -File proverka/scripts/check-standard.ps1 -ExamHash 2>$null) -match '^задание: ' | Select-Object -First 1) -replace '^задание: (\w+).*$', '$1'
     if (-not $row) { $row = "| 9 | y | ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: $h |" }
     Add-Content resheniya/process.md $row
     if ($report) { Set-Content proverka/ekzamen/otchety/2026-12-27-b.md ($report -replace '\{T\}', $t) }

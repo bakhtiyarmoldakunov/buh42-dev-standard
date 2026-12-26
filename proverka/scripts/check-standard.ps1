@@ -39,7 +39,9 @@ function Get-RuleFiles([string[]]$files) {
 }
 
 function Get-DiffHash([string[]]$diffArgs, [string[]]$rules) {
-    $text = (& git -C $Repo -c core.autocrlf=false diff @diffArgs --no-color --no-ext-diff -- @rules) -join "`n"
+    # №193: без -c core.autocrlf=false - при совпавшем stat git берёт файл из рабочей копии, и с CRLF на Windows хеш до и после
+    # git add различался; с настройкой пользователя файл проходит ту же нормализацию, что и при git add
+    $text = (& git -C $Repo diff @diffArgs --no-color --no-ext-diff -- @rules) -join "`n"
     $sha = [Security.Cryptography.SHA256]::Create()
     (($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text)) | ForEach-Object { $_.ToString('x2') }) -join '').Substring(0, 8)
 }
