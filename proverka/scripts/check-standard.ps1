@@ -114,6 +114,9 @@ function Test-ExamCase([string]$r, [string[]]$diffArgs) {
     $row = @(& git -C $Repo show $spec 2>$null | Where-Object { $_ -match "^\|\s*$id\s*\|" })
     if (-not $row.Count) { return "случая $id нет в proverka/ekzamen/nabor.md (№201)" }
     $isNew = @(& git -C $Repo diff @diffArgs -U0 -- 'proverka/ekzamen/nabor.md' 2>$null | Where-Object { $_ -match "^\+\|\s*$id\s*\|" }).Count -gt 0
+    # №206 (E17 привязали к коммиту исправления, 4 из 6 замечаний там уже исправлены): новый случай - только с привязкой
+    # «названо» (коммит на ревью назван в счётчике или журнале) или «воспроизведено: <как>» (замечание сверено с кодом коммита).
+    if ($isNew -and $row[0] -notmatch '\|\s*(названо|воспроизведено:\s*\S[^|]{9,})\s*\|') { return "новый случай $id без привязки «названо» или «воспроизведено: <как сверено с кодом коммита случая>» (№206)" }
     $mr = [regex]::Match($row[0], '!\d+').Value
     if (-not $isNew -and -not ($mr -and $r -match ([regex]::Escape($mr) + '(?!\d)'))) { return "случай $id не новый в этой правке и его запрос ($mr) в строке не назван (№201)" }
     return $null

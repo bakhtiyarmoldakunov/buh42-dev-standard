@@ -1109,7 +1109,7 @@ if (Test-Path -LiteralPath $azFile) {
     # <клетки-сбор-начало>
     # №203: функции отдают список одним объектом («return , $список»); @(вызов) дал бы массив из самого списка, и в д6 вышло бы
     # «System.Collections.ArrayList» - сначала в переменную, потом @(переменная).
-    $azC1 = Get-AzCellAsks $azConds $azInv.Rows; $azC2 = Get-AzInterceptAsks $Worktree $addedByFile
+    $azC1 = Get-AzCellAsks $azConds $azInv.Rows $Worktree $addedByFile; $azC2 = Get-AzInterceptAsks $Worktree $addedByFile
     $azCells = @($azC1) + @($azC2)   # №201: клетки - ответ отдельного проверяющего клеток
     # <клетки-сбор-конец>
     $azAsk = @($azInv.Ask) + @($azStd) + @($bslAskD) + @($azCells); foreach ($azx in $azAsk) { [void]$warn6.Add($azx) }

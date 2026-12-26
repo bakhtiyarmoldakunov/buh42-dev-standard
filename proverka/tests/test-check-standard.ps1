@@ -97,6 +97,17 @@ Case 'внешнее замечание, случая нет в наборе' ($
 Case 'внешнее замечание, случай не нужен с причиной' ($re + '; случай экзамена: нет, замечание об оформлении описания |') 'pravila/kod-1c.md' 0
 Case 'внешнее замечание, кириллическая Е' ($re + '; случай экзамена: Е17 |') 'pravila/kod-1c.md' 1
 Case 'старый случай без его запроса в строке' ('| 8 | y | мера по внешнему замечанию. ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: {H}, класс: тест, повтор: нет; случай экзамена: E17 |') 'pravila/kod-1c.md' 1
+function CaseNabor([string]$name, [string]$nrow, [int]$want) {
+    git reset -q --hard; Add-Content pravila/kod-1c.md 'слово1 слово2'; Add-Content proverka/ekzamen/nabor.md $nrow; git add -A
+    $h = (@(& $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Hash 2>$null) -match '^дифф: ' | Select-Object -First 1) -replace '^дифф: (\w+).*$', '$1'
+    Add-Content resheniya/process.md (($re + '; случай экзамена: E30 |') -replace '\{H\}', $h); git add -A
+    $out = & $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Staged
+    if ($LASTEXITCODE -ne $want) { $script:fails += "${name}: код $LASTEXITCODE, ждали $want ($($out -join ' '))" }
+}
+CaseNabor 'новый случай «по времени» - не принят (№206)' '| E30 | !999 | abc12345 | по времени | да |' 1
+CaseNabor 'новый случай «воспроизведено» без пояснения - не принят' '| E30 | !999 | abc12345 | воспроизведено | да |' 1
+CaseNabor 'новый случай «названо» - принят' '| E30 | !999 | abc12345 | названо | да |' 0
+CaseNabor 'новый случай «воспроизведено: …» - принят' '| E30 | !999 | abc12345 | воспроизведено: место и суть в коде коммита | да |' 0
 git reset -q --hard; New-Item -ItemType Directory pravila -Force | Out-Null; Set-Content pravila/schetchik-zamechaniy.md '| № | Что |'; git add -A; git commit -qm sch
 function CaseSch([string]$name, [string]$row, [int]$want) {
     git reset -q --hard; Add-Content pravila/kod-1c.md 'слово1 слово2'; Add-Content pravila/schetchik-zamechaniy.md '| 1 | замечание |'; git add -A
