@@ -21,6 +21,8 @@
     [string]$SizeApproved = '',
     [string]$SizeBase = '',
     [string]$CleanBaseReport = $env:BUH42_CLEAN_BASE_REPORT, # отчёт (.json) полного прогона чистой test: её падения не новые (№163)
+    [string[]]$ReviewRounds = @(),                        # отчёты кругов итогового ревью (шаг 6) по порядку, через запятую: закрытие каждой находки «Н№» (№186)
+    [string]$FeatureJournal = '',                         # журнал фичи (resheniya/<фича>.md): «Н№ решение пользователя: №N» сверяется с ним - «вы», «действует»
     [string]$MrDescription = '',                          # файл описания запроса - для предупреждения о внутренних номерах (№154)                               # база только для шага д5 (ветка поверх неслитого запроса - его ветка); пусто - $Base                           # согласие пользователя на запрос больше 400 строк: «где и когда сказал» (№151)
     [string]$CoverageExceptions = ''                      # исключения покрытия (шаг 4 порядка): «файл:строка - причина; ...», каждая непокрытая строка должна быть названа
 )
@@ -828,6 +830,26 @@ if ($MrDescription -and (Test-Path -LiteralPath $MrDescription)) {
     $ids = @($dl | Where-Object { $_ -match '(КП-\d|(?<![\wА-Яа-яЁё])К-\d|ред\.\s*\d|(?<![\wА-Яа-яЁё])п\.\s*\d|№\s*\d)' })
     if ($ids.Count) { [void]$warn6.Add("  - описание: внутренние номера в первых 40 строках ($($ids.Count) строк): читателю без постановки они непонятны") }
 } elseif ($MrDescription) { [void]$warn6.Add("  - нет файла описания $MrDescription") }
+# Ограничения и «не проверено» в описании - только решением пользователя (№186, мера Р4): строка без ссылки на решение - предупреждение.
+if ($MrDescription -and (Test-Path -LiteralPath $MrDescription)) {
+    foreach ($dlx in @(Get-Content -LiteralPath $MrDescription -Encoding UTF8 | Where-Object { $_ -match '(?i)ограничени|не проверен|не покрыт' -and $_ -notmatch '(?i)решени\w* пользовател|пользователь (решил|сказал|согласил)|по слову пользователя' })) {
+        [void]$warn6.Add("  - описание: «ограничение» или «не проверено» без решения пользователя: находку закрывает правка с тестом или строка решения пользователя (№65, №186)") ; break }
+}
+# --- (д10, д11) разбор правки (№186): обращения в цикле, опись изменённых методов; функции - analiz-pravki.ps1 рядом со скриптом.
+$azFile = Join-Path $Tools 'analiz-pravki.ps1'
+$d10 = New-Object Collections.ArrayList; $d10w = New-Object Collections.ArrayList; $d11 = New-Object Collections.ArrayList; $azRows = @(); $azConds = @(); $azAsk = @(); $azOk = $false
+if (Test-Path -LiteralPath $azFile) {
+    . $azFile
+    $azIndex = New-AzIndex $Worktree
+    $azLoop = Find-AzLoopAccess $Worktree $addedByFile $azIndex
+    foreach ($azx in $azLoop.Direct) { [void]$d10.Add($azx) }; foreach ($azx in $azLoop.Indirect) { [void]$d10w.Add($azx) }
+    $azInv = Get-AzInventory $Worktree $addedByFile
+    $azRows = @($azInv.Rows); foreach ($azx in $azInv.Unused) { [void]$d11.Add($azx) }
+    $azAsk = @($azInv.Ask); foreach ($azx in $azAsk) { [void]$warn6.Add($azx) }
+    $azConds = Get-AzConditions $Worktree $addedByFile   # ArrayList: без @(), иначе массив из одного списка
+    $azOk = $true
+}
+foreach ($azx in $d10w) { [void]$warn6.Add("$azx (через функцию: ревьюер считает ошибкой без пометки исключения, №186)") }
 # --- (д7) обрезка текста, уходящего в исключение или журнал, без маски номеров (№166, №168; повтор О17 в !223).
 # В каждой процедуре, которую задел дифф (старый код в ней - тоже, №156), ищется обрезка Лев/Сред/Прав(..., <число>) любой длины:
 #   - внутри оператора (до «;», строки-продолжения склеиваются) с ВызватьИсключение, ЗаписьЖурналаРегистрации, обёртками
@@ -921,6 +943,12 @@ if ($OldBranch) {
     foreach ($fx in $d8) { [void]$warn6.Add("$fx (д8; ветка начата $firstOwn, до запрета - исправить в строках, которые запрос и так трогает)") }
     $cutBad = @(); $d8 = New-Object Collections.ArrayList
 }
+# Ветки, начатые до проверок №186 (26.12.2026 12:00 UTC), получают находки д10, д11 и признаков условий предупреждением.
+$OldBranch186 = $OldBranch -or $OldBranch185 -or [bool]($firstOwn185 -and [DateTimeOffset]::Parse($firstOwn185) -lt [DateTimeOffset]::Parse('2026-12-26T12:00:00Z'))
+if ($OldBranch186) {
+    foreach ($fx in @($d10) + @($d11)) { [void]$warn6.Add("$fx (ветка начата $firstOwn185, до проверки №186)") }
+    $d10 = New-Object Collections.ArrayList; $d11 = New-Object Collections.ArrayList
+}
 # Ветки, начатые до проверок №185, получают находки д9 предупреждением: прежнее поведение для идущих задач.
 if ($OldBranch -or $OldBranch185) {
     foreach ($fx in $d9) { [void]$warn6.Add("$fx (д9; ветка начата $firstOwn, до проверки - исправить в строках, которые запрос и так трогает)") }
@@ -931,6 +959,10 @@ if ($warn6.Count) { $w6Text += "`n" + (($warn6 | Select-Object -First 40) -join 
 Step 'д6. Предупреждения для ревью (не блокируют)' $true $w6Text
 Step 'д7. Обрезка без маски номеров' ($cutBad.Count -eq 0) $(if ($cutBad.Count) { "найдено: $($cutBad.Count) (маска номеров до обрезки или единая функция маски и обрезки; не чужой текст - комментарий «// обрезка своего текста: <почему>»)`n" + ($cutBad -join "`n") } else { 'нет' })
 Step 'д8. Журнал и ожидания в тестах, история ревью в комментариях' ($d8.Count -eq 0) $(if ($d8.Count) { "найдено: $($d8.Count)`n" + (@($d8 | Select-Object -First 30) -join "`n") } else { 'нет' })
+Step 'д10. Обращения к базе и сервисам в цикле' ($azOk -and $d10.Count -eq 0) $(if (-not $azOk) { "нет файла $azFile - шаг не выполнен" } elseif ($d10.Count) { "прямых обращений в цикле: $($d10.Count) (пакетом до цикла; исключение - «// обращение в цикле: <опрос клиентских баз | листание страниц>, предел N» у заголовка цикла и строка в постановке)`n" + (@($d10 | Select-Object -First 30) -join "`n") + $(if ($d10w.Count) { "`nчерез функцию (д6): $($d10w.Count)" } else { '' }) } else { 'нет' + $(if ($d10w.Count) { "; через вызванную функцию - $($d10w.Count), в д6" } else { '' }) })
+Step 'д11. Опись изменённых методов' ($azOk -and $d11.Count -eq 0) $(if (-not $azOk) { "нет файла $azFile - шаг не выполнен" } else { "методов: $($azRows.Count) (ревьюер дополняет: точка входа, кто вызывает, куда уходит текст)" +
+    $(if ($d11.Count) { "`nновые методы без вызова: $($d11.Count)`n" + ($d11 -join "`n") } else { '' }) + "`n| метод | новый | вид модуля | признаки | вызовов в модуле |`n|---|---|---|---|---|`n" +
+    ((@($azRows | Select-Object -First 80 | ForEach-Object { "| $($_.File):$($_.Line) $($_.Name) | $(if ($_.New) { 'да' } else { 'изменён' }) | $($_.Kind) | $($_.Signs) | $($_.CallsInModule) |" })) -join "`n") })
 Step 'д9. Выполнение кода строкой' ($d9.Count -eq 0) $(if ($d9.Count) { "найдено: $($d9.Count) (только с согласия пользователя: комментарий «// выполнение кода строкой: согласовано пользователем <когда>»)`n" + (@($d9 | Select-Object -First 30) -join "`n") } else { 'нет' })
 
 # --- (д3) ID элементов форм (журнал процесса №124): две ветки берут один и тот же «следующий свободный» ID, git сливает
@@ -1067,7 +1099,22 @@ Step 'ж. Интеграционные тесты' $false -NotRun ("не зап�
 Step 'е1. Тест падает на старом коде' ([bool]$FailingTest) $(if ($FailingTest) { $FailingTest } else { 'не отмечено (-FailingTest): напоминание - тест должен падать без правки' })
 # Ревью засчитывается только с итогом «чисто» последнего круга итогового ревью: «исправлено» не засчитывается (№60).
 $revOk = $Review -match '^\d+\s*:\s*(чисто|clean)'
-Step 'е2. Независимое ревью' $revOk $(if ($Review) { "раунд и итог: $Review" + $(if (-not $revOk) { ' (итог не «чисто»: нужен чистый круг после исправлений)' } else { '' }) } else { 'не отмечено (-Review "<раунд>:чисто") - не готово' })
+$revText = $(if ($Review) { "раунд и итог: $Review" + $(if (-not $revOk) { ' (итог не «чисто»: нужен чистый круг после исправлений)' } else { '' }) } else { 'не отмечено (-Review "<раунд>:чисто") - не готово' })
+# Закрытие находок (№186, мера Р4): с круга 2 итогового ревью - отчёты всех кругов (-ReviewRounds), каждая «Н№» закрыта
+# правкой с тестом или решением пользователя; ветки до проверки - только если отчёты даны.
+$revRound = if ($Review -match '^(\d+)') { [int]$Matches[1] } else { 0 }
+$ReviewRounds = @($ReviewRounds | ForEach-Object { $_ -split ',' } | Where-Object { $_ -and $_.Trim() } | ForEach-Object { $_.Trim() })   # -File передаёт список одной строкой
+# Тесты, которые эта правка добавила или изменила: «Н№ закрыта … тест X» засчитывается только ими.
+$azTestText = (@($added | Where-Object { $_[0] -like 'src/extensions/Buh42_CRM_Tests/*' } | ForEach-Object { $_[2] }) -join "`n")
+if ($azOk -and ($ReviewRounds.Count -or ($revRound -ge 2 -and -not $OldBranch186))) {
+    if ($ReviewRounds.Count -ne $revRound) { $revOk = $false; $revText += "`nотчётов кругов (-ReviewRounds): $($ReviewRounds.Count), круг $revRound - нужен отчёт каждого круга (№186)" }
+    $revBad = Test-AzReviewRounds $ReviewRounds $Worktree $azTestText $FeatureJournal
+    # Опасные сочетания из описи (д6 «право», «источник текста») - ответ ревьюера по каждой строке в отчётах кругов.
+    $roundText = (@($ReviewRounds | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-Content -LiteralPath $_ -Raw -Encoding UTF8 }) -join "`n")
+    foreach ($aw in $azAsk) { if ($aw -match '^\s*-\s*([^\s]+:\d+)' -and $roundText -notmatch [regex]::Escape($Matches[1])) { [void]$revBad.Add("  - нет ответа ревьюера по строке описи $($Matches[1]) (д6, №186)") } }
+    if ($revBad.Count) { $revOk = $false; $revText += "`nнаходки не закрыты (№186):`n" + ($revBad -join "`n") } elseif ($ReviewRounds.Count) { $revText += "`nзакрытие находок по $($ReviewRounds.Count) отчётам: все закрыты" }
+}
+Step 'е2. Независимое ревью' $revOk $revText
 # Реальный стенд (решение №34): прогон через настоящий MCP на тестовых базах и сверка с прямым чтением базы.
 Step 'е3. Реальный стенд' ([bool]$RealStand.Trim()) $(if ($RealStand.Trim()) { $RealStand } else { 'не отмечено (-RealStand "<стенд>; <базы и версии>; <что вызвано>; <сверка с базой>") - не готово' })
 
@@ -1098,10 +1145,14 @@ if ($MutationTable) {
             if ($r -notmatch "(?i)вызов(ов|а)?:\s*$($calls.Count)(?!\d)") { [void]$harmBad.Add("  - ${rf}:$rl безвредная порча в ${fnName}: мест вызова $($calls.Count), в строке нужно «вызовов: $($calls.Count)» и разбор каждого") }
         }
         $hashOk = ($mt -join "`n") -match ('@' + $StateHash.Substring(0, 8))
-        $mtOk = $hashOk -and $rows.Count -gt 0 -and $alive.Count -eq 0 -and $harmBad.Count -eq 0
+        # Признаки сложных условий (№186, мера А3): у нового условия из k признаков - k строк порчи на его строках, сверх предела 7.
+        $condBad = if ($azConds.Count) { Test-AzConditionRows $azConds $rows } else { New-Object Collections.ArrayList }
+        $condBlock = -not $OldBranch186
+        $mtOk = $hashOk -and $rows.Count -gt 0 -and $alive.Count -eq 0 -and $harmBad.Count -eq 0 -and (-not $condBlock -or $condBad.Count -eq 0)
         $mtText = "файл: $MutationTable; строк порчи: $($rows.Count); выжило: $($alive.Count); метка состояния @$($StateHash.Substring(0, 8)): $(if ($hashOk) { 'есть' } else { 'НЕТ (таблица снята на другом состоянии или без метки)' })" +
             $(if ($alive.Count) { "`n" + (($alive | Select-Object -First 20) -join "`n") } else { '' }) +
-            $(if ($harmBad.Count) { "`nбезвредная порча без разбора всех мест вызова (№182):`n" + ($harmBad -join "`n") } else { '' })
+            $(if ($harmBad.Count) { "`nбезвредная порча без разбора всех мест вызова (№182):`n" + ($harmBad -join "`n") } else { '' }) +
+            $(if ($condBad.Count) { "`nусловия без порчи каждого признака (№186)$(if (-not $condBlock) { ', ветка до проверки - не блокирует' }):`n" + ($condBad -join "`n") } else { '' })
     }
 }
 Step 'е4. Порча строк' $mtOk $mtText

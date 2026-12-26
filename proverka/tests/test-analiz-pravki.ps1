@@ -1,0 +1,103 @@
+﻿# Тест proverka/scripts/analiz-pravki.ps1 (№186): игрушечный репозиторий, обращения в цикле, опись, условия, закрытие находок.
+# Запуск: pwsh -File proverka/tests/test-analiz-pravki.ps1; код 0 - все проверки прошли.
+$ErrorActionPreference = 'Stop'
+$src = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\scripts\check-before-commit.ps1') -Raw -Encoding UTF8
+. ([scriptblock]::Create([regex]::Match($src, '(?s)function Get-BslStatements.*?\r?\n}\r?\n').Value))
+. (Join-Path $PSScriptRoot '..\scripts\analiz-pravki.ps1')
+$fail = 0
+function Check([string]$n, [bool]$c) { if ($c) { "ok   $n" } else { "FAIL $n"; $script:fail++ } }
+$wt = Join-Path ([IO.Path]::GetTempPath()) ('t-az-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+function Put([string]$rel, [string[]]$lines) { $p = Join-Path $wt $rel; New-Item -ItemType Directory -Force (Split-Path $p) | Out-Null; [IO.File]::WriteAllLines($p, $lines) }
+$cm = 'src/configuration/CommonModules/Данные/Ext/Module.bsl'
+$wm = 'src/configuration/CommonModules/Работа/Ext/Module.bsl'
+Put $cm @(
+    'Функция ПрочитатьОрганизацию(Ссылка) Экспорт', '	Запрос = Новый Запрос("ВЫБРАТЬ 1");', '	Возврат Запрос.Выполнить();', 'КонецФункции',
+    'Функция Обёртка(Ссылка) Экспорт', '	Возврат ПрочитатьОрганизацию(Ссылка);', 'КонецФункции',
+    'Функция Сложить(А, Б) Экспорт', '	Возврат А + Б;', 'КонецФункции',
+    'Функция ВФайл(Т) Экспорт', '	Запись = Новый ЗаписьТекста(Т);', '	Запись.Записать("1");', 'КонецФункции')
+Put 'src/configuration/CommonModules/КэшПовтИсп/Ext/Module.bsl' @('Функция Вид() Экспорт', '	Запрос = Новый Запрос;', '	Возврат Запрос.Выполнить();', 'КонецФункции')
+Put $wm @(
+    'Процедура Обойти(Список) Экспорт',                      # 1
+    '	Для Каждого Эл Из Список Цикл',                       # 2
+    '		Р = Данные.ПрочитатьОрганизацию(Эл);',             # 3 уровень 0 через вызов
+    '		Р2 = Данные.Обёртка(Эл);',                         # 4 уровень 1
+    '		С = Данные.Сложить(1, 2);',                        # 5 не база
+    '		В = КэшПовтИсп.Вид();',                            # 6 кэш
+    '		Объект = Эл.ПолучитьОбъект();',                    # 7 прямое
+    '		Данные.ВФайл("т");',                               # 8 запись в файл - не база
+    '	КонецЦикла;',                                         # 9
+    '	// обращение в цикле: опрос клиентских баз, предел 50', # 10
+    '	Для Каждого База Из Список Цикл',                     # 11
+    '		Ответ = Транспорт.ВызватьИнструмент(База, "x");',  # 12 с пометкой - не находка
+    '	КонецЦикла;',                                         # 13
+    '	Пока Истина Цикл',                                    # 14
+    '		Ответ = ВызватьИнструмент(Список, "x");',          # 15 внешний, без пометки
+    '		Прервать;',
+    '	КонецЦикла;',
+    '	Если А = 1 И Б = 2 ИЛИ В Тогда',                       # 18 условие из 3 признаков
+    '	КонецЕсли;',
+    'КонецПроцедуры',
+    'Процедура НеВызывается()',                              # 21 новый без вызова
+    'КонецПроцедуры',
+    'Процедура ПоОписанию()',                                # 23 в строке модуля - обработчик
+    'КонецПроцедуры',
+    'Процедура Вызывается()',                                # 25 вызывается ниже
+    'КонецПроцедуры',
+    'Процедура Старт() Экспорт', '	Вызывается();', '	О = Новый ОписаниеОповещения("ПоОписанию", ЭтотОбъект);', 'КонецПроцедуры')
+& git -C $wt init -q; & git -C $wt add -A; & git -C $wt -c user.email=t@t -c user.name=t commit -q -m t
+$abf = @{ $wm = (New-Object 'Collections.Generic.HashSet[int]') }; 0..30 | ForEach-Object { [void]$abf[$wm].Add($_) }
+$idx = New-AzIndex $wt
+Check 'индекс: прямое обращение уровня 0' ($idx.Methods['common:данные|прочитатьорганизацию'].Level -eq 0)
+Check 'индекс: обёртка уровня 1' ($idx.Methods['common:данные|обёртка'].Level -eq 1)
+Check 'индекс: запись в файл - не база' ($idx.Methods['common:данные|вфайл'].Level -lt 0)
+Check 'индекс: модуль ПовтИсп - не база' ($idx.Methods['common:кэшповтисп|вид'].Level -lt 0)
+$la = Find-AzLoopAccess $wt $abf $idx
+$dj = $la.Direct -join "`n"; $ij = $la.Indirect -join "`n"
+Check 'прямое чтение объекта в цикле - находка' ($dj -match 'Module\.bsl:7 чтение объекта')
+Check 'внешний вызов без пометки - находка' ($dj -match 'Module\.bsl:15 внешний вызов')
+Check 'с пометкой опроса клиентских баз - не находка' ($dj -notmatch 'Module\.bsl:12' -and $ij -notmatch 'Module\.bsl:12')
+Check 'вызов функции с запросом - предупреждение' ($ij -match 'Module\.bsl:3 ')
+Check 'вызов на два уровня - предупреждение с цепочкой' ($ij -match 'Module\.bsl:4 .*Обёртка -> Данные\.ПрочитатьОрганизацию \[запрос\]')
+Check 'функция без базы, кэш и запись в файл - не находки' ($ij -notmatch 'Module\.bsl:(5|6|8) ' -and $dj -notmatch 'Module\.bsl:(5|6|8) ')
+$inv = Get-AzInventory $wt $abf
+$uj = $inv.Unused -join "`n"
+Check 'опись: метод без вызова - находка' ($uj -match 'НеВызывается')
+Check 'опись: вызываемый и обработчик по строке - не находки' ($uj -notmatch 'метод Вызывается ' -and $uj -notmatch 'ПоОписанию')
+$ob = @($inv.Rows | Where-Object { $_.Name -eq 'Обойти' })[0]
+Check 'опись: признаки цикла и внешнего вызова' ($ob.Signs -match 'экспорт' -and $ob.Signs -match 'цикл' -and $ob.Signs -match 'чтение объекта' -and $ob.Signs -match 'внешний вызов')
+$conds = Get-AzConditions $wt $abf
+$c18 = @($conds | Where-Object { $_.Start -eq 18 })[0]
+Check 'условие из трёх признаков найдено' ($c18 -and $c18.Signs -eq 3)
+Check 'одна строка порчи на три признака - мало' ((Test-AzConditionRows @($c18) @("| $($wm):18 | И -> ИЛИ | Тест_А |")).Count -eq 1)
+Check 'три строки порчи - достаточно' ((Test-AzConditionRows @($c18) @("| $($wm):18 | а | Т1 |", "| $($wm):18 | б | Т2 |", "| $($wm):18 | в | Т3 |")).Count -eq 0)
+Check 'три одинаковые порчи - мало' ((Test-AzConditionRows @($c18) @("| $($wm):18 | а | Т1 |", "| $($wm):18 | а | Т2 |", "| $($wm):18 | А | Т3 |")).Count -eq 1)
+$aj = $inv.Ask -join "`n"
+Check 'опись: экспорт с чтением без проверки прав - вопрос ревьюеру' ($aj -match 'Module\.bsl:1 Обойти - доступ к данным')
+# закрытие находок
+Put 'src/extensions/Buh42_CRM_Tests/CommonModules/Тест_Р/Ext/Module.bsl' @('Процедура Тест_ЧитаетОдинРаз() Экспорт', 'КонецПроцедуры')
+$r1 = Join-Path $wt 'k1.md'; $r2 = Join-Path $wt 'k2.md'; $r3 = Join-Path $wt 'k3.md'
+Set-Content $r1 @('- Н1 (ошибка): чтение в цикле', '- Н2 (риск): нет теста') -Encoding UTF8
+Set-Content $r2 @("Н1 закрыта: $($wm):3, тест Тест_Р.Тест_ЧитаетОдинРаз") -Encoding UTF8
+Check 'нет ответа по Н2 - находка' ((Test-AzReviewRounds @($r1, $r2) $wt) -join ' ' -match 'нет ответа по Н2')
+Set-Content $r2 @("Н1 закрыта: $($wm):3, тест Тест_Р.Тест_ЧитаетОдинРаз", 'Н2 не закрыта: тест ещё не написан', '- Н3 (риск): новый') -Encoding UTF8
+Set-Content $r3 @("Н2 закрыта: $($wm):5, тест Тест_ЧитаетОдинРаз", 'Н3 решение пользователя: журнал фичи №12', '3:чисто') -Encoding UTF8
+$jr = Join-Path $wt 'journal.md'; Set-Content $jr @('| № | Дата | Решение | Почему | Кто | Статус |', '| 12 | 26.12 | x | y | вы | действует |', '| 13 | 26.12 | x | y | Claude | действует |') -Encoding UTF8
+$t0 = Test-AzReviewRounds @($r1, $r2, $r3) $wt $null $jr; $t0; Check 'все закрыты к третьему кругу - чисто' ($t0.Count -eq 0)
+Check 'решение пользователя без журнала - находка' ((Test-AzReviewRounds @($r1, $r2, $r3) $wt) -join ' ' -match 'нет журнала фичи')
+Check 'тест закрытия не из этой правки - находка' ((Test-AzReviewRounds @($r1, $r2, $r3) $wt 'Процедура Тест_Другой()' $jr) -join ' ' -match 'Тест_ЧитаетОдинРаз, а среди тестов')
+Set-Content $r3 @("Н2 закрыта: $($wm):5, тест Тест_ЧитаетОдинРаз", 'Н3 решение пользователя: журнал фичи №13') -Encoding UTF8
+Check 'решение Claude - не решение пользователя' ((Test-AzReviewRounds @($r1, $r2, $r3) $wt $null $jr) -join ' ' -match 'строка №13')
+Set-Content $r1 @('- Н1 (риск, расширение объёма): ключ внутри значения') -Encoding UTF8
+Set-Content $r2 @("Н1 закрыта: $($wm):3, тест Тест_ЧитаетОдинРаз") -Encoding UTF8
+Check 'расширение объёма без обоснования - находка' ((Test-AzReviewRounds @($r1, $r2) $wt $null $jr) -join ' ' -match 'без «подтверждённый объём')
+Set-Content $r1 @('- Н1 (риск, расширение объёма): подтверждённый объём без этого работает верно на чистых тегах') -Encoding UTF8
+Check 'расширение объёма с обоснованием - чисто' ((Test-AzReviewRounds @($r1, $r2) $wt $null $jr).Count -eq 0)
+Set-Content $r1 @('- Н1 (ошибка): чтение в цикле', '- Н2 (риск): нет теста') -Encoding UTF8
+Set-Content $r2 @("Н1 закрыта: $($wm):3, тест Тест_Р.Тест_ЧитаетОдинРаз", 'Н2 не закрыта: тест ещё не написан', '- Н3 (риск): новый') -Encoding UTF8
+Set-Content $r3 @("Н2 закрыта: $($wm):5, тест Тест_Выдуманный", 'Н3 решение пользователя: журнал фичи №12') -Encoding UTF8
+Check 'закрыта несуществующим тестом - находка' ((Test-AzReviewRounds @($r1, $r2, $r3) $wt $null $jr) -join ' ' -match 'Тест_Выдуманный')
+Set-Content $r3 @('Н2 закрыта: исправлено', 'Н3 решение пользователя: согласовано') -Encoding UTF8
+$t = (Test-AzReviewRounds @($r1, $r2, $r3) $wt) -join ' '
+Check 'закрыта без файла и теста, решение без номера - находки' ($t -match 'Н2 закрыта без' -and $t -match 'Н3 - решение пользователя без номера')
+Remove-Item -Recurse -Force $wt -ErrorAction SilentlyContinue
+if ($fail) { "провалено: $fail"; exit 1 } else { 'все проверки прошли'; exit 0 }
