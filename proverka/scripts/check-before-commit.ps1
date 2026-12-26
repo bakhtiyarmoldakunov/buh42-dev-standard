@@ -737,7 +737,8 @@ function Get-D6DescWarn([string[]]$dl) {
         # №208: «автотестом не покрыть» - сначала поиск подмены &Вместо в тестовом расширении
         if ($x -match '(?i)автотест\w*\s+не\b|не\s+покрыт\w*\s+автотест|без\s+автотест|автотест\w*\s+невозможн') {
             $sub = @(@([regex]::Matches($x, '(?<![\wА-Яа-яЁё])[А-ЯЁA-Z][\wА-Яа-яЁё]*[А-ЯЁA-Z][\wА-Яа-яЁё]*') | ForEach-Object { $_.Value } | Sort-Object -Unique) | Where-Object {
-                @(& git -c core.quotepath=off -C $Worktree grep -l -F -e "&Вместо(`"$_`")" -- 'src/extensions/Buh42_CRM_Tests/' 2>$null).Count })
+                # без кавычек в аргументе git: Windows PowerShell 5.1 портит вложенные кавычки у внешней команды
+                $sn = $_; @(& git -c core.quotepath=off -C $Worktree grep -h -F -e $sn -- 'src/extensions/Buh42_CRM_Tests/' 2>$null | Where-Object { $_ -match ('&Вместо\s*\(\s*"' + [regex]::Escape($sn) + '"\s*\)') }).Count })
             $msg = if ($sub.Count) { "подмена &Вместо уже есть для: $($sub -join ', ') - автотест возможен" } else { 'можно ли подменить внешний вызов через &Вместо в тестовом расширении?' }
             [void]$w.Add("  - описание, строка ${n}: «$q» - «автотестом не покрыть»: $msg (№208)") }
         # №208: число записей - с датой замера
