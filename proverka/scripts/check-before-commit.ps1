@@ -731,6 +731,18 @@ function Get-D6DescWarn([string[]]$dl) {
             foreach ($t in $tn) { if (-not @(& git -c core.quotepath=off -C $Worktree grep -l -w -F -e $t -- 'src/extensions/Buh42_CRM_Tests/' 2>$null).Count) {
                 [void]$w.Add("  - описание, строка ${n}: тест $t не найден в тестовом расширении (№202)") } }
         }
+        # №208 (!246): «как до правки» - тестом, а не ссылкой на старое поведение
+        if ($x -match '(?i)как\s+(до\s+правки|раньше|прежде)|поведение\s+не\s+меня|не\s+изменил(ось|ся|ись)' -and $x -notmatch 'Тест_\S') {
+            [void]$w.Add("  - описание, строка ${n}: «$q» - «как до правки» без теста, который это проверяет (Тест_…, №208)") }
+        # №208: «автотестом не покрыть» - сначала поиск подмены &Вместо в тестовом расширении
+        if ($x -match '(?i)автотест\w*\s+не\b|не\s+покрыт\w*\s+автотест|без\s+автотест|автотест\w*\s+невозможн') {
+            $sub = @(@([regex]::Matches($x, '(?<![\wА-Яа-яЁё])[А-ЯЁA-Z][\wА-Яа-яЁё]*[А-ЯЁA-Z][\wА-Яа-яЁё]*') | ForEach-Object { $_.Value } | Sort-Object -Unique) | Where-Object {
+                @(& git -c core.quotepath=off -C $Worktree grep -l -F -e "&Вместо(`"$_`")" -- 'src/extensions/Buh42_CRM_Tests/' 2>$null).Count })
+            $msg = if ($sub.Count) { "подмена &Вместо уже есть для: $($sub -join ', ') - автотест возможен" } else { 'можно ли подменить внешний вызов через &Вместо в тестовом расширении?' }
+            [void]$w.Add("  - описание, строка ${n}: «$q» - «автотестом не покрыть»: $msg (№208)") }
+        # №208: число записей - с датой замера
+        if ($x -match '(?i)\d+\s+(записей|записи|запись|баз|организаци)' -and $x -notmatch '(?i)тест' -and $x -notmatch '(?<![\d.])(0[1-9]|[12]\d|3[01])\.(0[1-9]|1[0-2])(\.(\d{4}|\d{2}))?(?![\d.])') {
+            [void]$w.Add("  - описание, строка ${n}: «$q» - число записей без даты замера (ДД.ММ, №208)") }
         if ($sec -match '(?i)^проверк' -and $x -match '(?i)(порч|покрыт|прогон|стенд|BSL|YaXUnit|check-before-commit)') {
             $hm = @([regex]::Matches($x, $hexRx) | ForEach-Object { $_.Value })
             if (-not $hm.Count) { [void]$w.Add("  - описание, строка ${n}: «$q» - проверка без короткого хеша коммита, на котором снята (№202)"); continue }
@@ -753,6 +765,26 @@ function Test-D6Znach([string[]]$ls, [int]$ln) {
     if (-not $isNbk) { return '' }
     $no = @(@($prm -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch '^Знач\s' } | ForEach-Object { ($_ -replace '=.*$', '').Trim() })
     return ($no -join ', ')
+}
+# №208 (!246: «Мониторинг сервиса» через ПолучитьБазыПоОперации не назван): места вызова задетого экспортного метода рабочего
+# кода из других модулей - имя вызывающего метода или его модуля должно быть в описании, иначе предупреждение (до 15 строк).
+function Get-D6CallerWarn([string]$wt, $rows, [string]$desc) {
+    $w = New-Object Collections.ArrayList
+    foreach ($r in @($rows | Where-Object { $_.Signs -match 'экспорт' -and $_.File -notlike 'src/extensions/Buh42_CRM_Tests/*' -and $_.File -notlike 'src/extensions/YAXUNIT/*' })) {
+        if ($desc -notmatch ('(?<![\wА-Яа-яЁё])' + [regex]::Escape($r.Name) + '(?![\wА-Яа-яЁё])')) { continue }   # метод не назван - не изменённый отбор описания
+        foreach ($g in @(& git -c core.quotepath=off -C $wt grep -n -w -F --untracked -e $r.Name -- 'src/*.bsl' ':!src/extensions/Buh42_CRM_Tests/' ':!src/extensions/YAXUNIT/' 2>$null)) {
+            if ($w.Count -ge 15) { break }
+            if ("$g" -notmatch '^(.+?):(\d+):(.*)$') { continue }
+            $gf = $Matches[1]; $gn = [int]$Matches[2]; $gt = $Matches[3]
+            if ($gf -eq $r.File -or $gt -match '^\s*(//|(Процедура|Функция)\s)' -or $gt -notmatch ([regex]::Escape($r.Name) + '\s*\(')) { continue }
+            $gl = [IO.File]::ReadAllLines((Join-Path $wt $gf)); $k = $gn - 1; while ($k -ge 0 -and $gl[$k] -notmatch '^\s*(Процедура|Функция)\s+([\wА-Яа-яЁё]+)') { $k-- }
+            $cm = if ($k -ge 0) { $Matches[2] } else { '' }
+            $obj = (($gf -split '/') | Where-Object { $_ -notin @('src', 'configuration', 'extensions', 'Ext', 'CommonModules', 'Catalogs', 'Documents', 'DataProcessors', 'Reports', 'InformationRegisters', 'Forms', 'Form') -and $_ -notmatch '\.bsl$' } | Select-Object -Last 1)
+            if (($cm -and $desc -match [regex]::Escape($cm)) -or ($obj -and $desc -match [regex]::Escape($obj))) { continue }
+            [void]$w.Add("  - описание: $($r.Name) вызывается из ${gf}:$gn ($cm) - этого места нет в описании: поведение там меняется? (№208)")
+        }
+    }
+    return , $w
 }
 # <д6-202-конец>
 $style = New-Object Collections.ArrayList
@@ -1098,6 +1130,7 @@ if (Test-Path -LiteralPath $azFile) {
     # №200: задетый метод доходит до цикла с обращением (свой незадетый цикл или в вызываемом на 1-2 уровня) - предупреждение
     $azReach = Find-AzReachLoops $Worktree $addedByFile $azIndex (@($azLoop.Direct) + @($azLoop.Indirect))
     $azInv = Get-AzInventory $Worktree $addedByFile
+    if ($MrDescription -and (Test-Path -LiteralPath $MrDescription)) { foreach ($w in (Get-D6CallerWarn $Worktree $azInv.Rows ((Get-Content -LiteralPath $MrDescription -Encoding UTF8) -join "`n"))) { [void]$warn6.Add($w) } }
     $azRows = @($azInv.Rows); foreach ($azx in $azInv.Unused) { [void]$d11.Add($azx) }
     $azStd = Get-AzStandardAsks $Worktree $addedByFile   # ArrayList: через переменную, @(функция) дал бы массив из одного списка
     # <дубль-начало>
