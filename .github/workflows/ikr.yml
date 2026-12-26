@@ -13,23 +13,3 @@ jobs:
           $before = '${{ github.event.before }}'
           if ($before -match '^0+$') { $range = 'origin/main..${{ github.sha }}'; if ('${{ github.ref }}' -eq 'refs/heads/main') { $range = 'HEAD~1..HEAD' } } else { $range = "$before..${{ github.sha }}" }
           ./proverka/scripts/check-standard.ps1 -Range $range
-  testy:
-    # №190: скрипты проверки работают на компьютерах в Windows PowerShell 5.1 - тесты гоняются и в 5.1, и в pwsh
-    runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shell: [powershell, pwsh]
-    steps:
-      - uses: actions/checkout@v4
-      - name: Тесты proverka/tests (тестам stend/scripts/tests нужна платформа 1С - на компьютере)
-        shell: ${{ matrix.shell }}
-        run: |
-          git config --global user.email ci@example.invalid; git config --global user.name ci
-          $fail = @()
-          foreach ($t in @(Get-ChildItem proverka/tests -Filter *.ps1)) {
-            Write-Output "== $($t.Name)"
-            & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $t.FullName
-            if ($LASTEXITCODE -ne 0) { $fail += $t.Name }
-          }
-          if ($fail.Count) { Write-Output ("не прошли: " + ($fail -join ', ')); exit 1 }

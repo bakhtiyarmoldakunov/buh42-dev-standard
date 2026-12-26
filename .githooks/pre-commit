@@ -2,6 +2,12 @@
 # Хук репозитория buh42-dev-standard: правка правил только со строкой журнала с ИКР от 70 (process №183).
 # Включается командой git config core.hooksPath .githooks (это делает stend/scripts/obnovit-kopii.ps1).
 root=$(git rev-parse --show-toplevel)
+# №191: правку файлов запуска GitHub проверяет actionlint (GitHub отвергает неверный файл целиком, и проверка ИКР не идёт)
+if git diff --cached --name-only | grep -q '^\.github/workflows/'; then
+  al=$(command -v actionlint || ls /tmp/actionlint 2>/dev/null)
+  if [ -n "$al" ]; then "$al" "$root"/.github/workflows/*.yml || { echo "actionlint: файл запуска GitHub с ошибкой - коммит остановлен"; exit 1; }
+  else echo "actionlint не найден: файл запуска GitHub не проверен (github.com/rhysd/actionlint)"; fi
+fi
 for ps in pwsh powershell.exe powershell /tmp/pwsh/pwsh; do
   if command -v "$ps" >/dev/null 2>&1; then
     exec "$ps" -NoProfile -ExecutionPolicy Bypass -File "$root/proverka/scripts/check-standard.ps1" -Staged

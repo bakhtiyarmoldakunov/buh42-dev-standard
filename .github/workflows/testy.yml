@@ -1,0 +1,17 @@
+name: Тесты скриптов проверки
+# №190–191: скрипты проверки работают на компьютерах в Windows PowerShell 5.1 - тесты гоняются и в 5.1, и в pwsh.
+# Отдельный файл: ошибка здесь не выключает проверку ИКР (ikr.yml). Тестам stend/scripts/tests нужна платформа 1С.
+on: [push]
+jobs:
+  testy:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Windows PowerShell 5.1
+        if: always()
+        shell: powershell
+        run: ./proverka/scripts/run-tests.ps1
+      - name: pwsh
+        if: always()
+        shell: pwsh
+        run: ./proverka/scripts/run-tests.ps1
