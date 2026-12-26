@@ -81,6 +81,26 @@ $roundText = "| ${f}:2 | А ложь | Тест_1 |`n| ${f}:2 | Б ложь | Т
 $revBad = New-Object Collections.ArrayList
 . ([scriptblock]::Create($bK))
 Check 'три строки на три клетки - принято, одна на три - названо' ($revBad.Count -eq 1 -and $revBad[0] -match ':9: строк ответа 1, клеток 3')
+# №202: описание запроса (Попутно, Проверки) и Знач у &НаСервереБезКонтекста
+$b202 = [regex]::Match($src, '(?s)# <д6-202-начало>.*?# <д6-202-конец>').Value
+Check 'блок №202 найден' ([bool]$b202.Trim()); . ([scriptblock]::Create($b202))
+[IO.File]::WriteAllLines((Join-Path $Worktree $t), @('Процедура Тест_Порядок() Экспорт', 'КонецПроцедуры'))
+& git -C $Worktree add -A; & git -C $Worktree -c user.email=t@t -c user.name=t commit -q -m c2
+$hd = (& git -C $Worktree rev-parse --short HEAD).Trim(); $StateHash = 'abcdef0123456789'
+[IO.File]::AppendAllLines((Join-Path $Worktree $t), [string[]]@('// правка после коммита'))
+& git -C $Worktree add -A; & git -C $Worktree -c user.email=t@t -c user.name=t commit -q -m c3
+[IO.File]::AppendAllLines((Join-Path $Worktree $f), [string[]]@('// правка рабочего кода'))
+$desc = @('## Карта правок', '- флажок «Использование» после записи (попутно)', '## Попутно', '- порядок строк: Тест_Порядок', '- текст ошибки: вручную: открыть форму', '- сортировка: Тест_НетТакого',
+    '## Проверки', "- полный прогон тестов: $hd, без новых падений", '- порча строк: 7 из 7 упали', '- покрытие: 1234567 строк, все', '- стенд s2: abcdef01')
+$dw = (Get-D6DescWarn $desc) -join "`n"
+Check 'попутно в карте правок без теста - предупреждение, с тестом или вручную - нет' ($dw -match 'строка 2: .*попутная' -and $dw -notmatch 'строка (4|5): «')
+Check 'попутно: названный тест не найден в тестовом расширении' ($dw -match 'строка 6: тест Тест_НетТакого не найден')
+Check 'Проверки: без хеша (число из цифр - не хеш) - предупреждение' ($dw -match 'строка 9: .*без короткого хеша' -and $dw -match 'строка 10: .*без короткого хеша')
+Check 'Проверки: код менялся после коммита - предупреждение, хеш состояния - нет' ($dw -match 'строка 8: .*менялся после' -and $dw -notmatch 'строка 11:')
+Check 'нет раздела «Проверки» - предупреждение' (((Get-D6DescWarn @('## Что изменилось', '- одно')) -join ' ') -match 'нет раздела «Проверки»')
+$zl = @('&НаСервереБезКонтекста', 'Функция А(Знач П1, П2, П3 = 0)', 'КонецФункции', '&НаСервере', 'Процедура Б(П)', 'КонецПроцедуры')
+Check '&НаСервереБезКонтекста: параметры без Знач названы' ((Test-D6Znach $zl 2) -eq 'П2, П3')
+Check '&НаСервере - без предупреждения' (-not (Test-D6Znach $zl 5))
 # (4) вопрос описи «запись в журнал»: маска в методе есть - вопроса нет
 . (Join-Path $PSScriptRoot '..\scripts\analiz-pravki.ps1')
 $a2 = 'src/configuration/CommonModules/Ж/Ext/Module.bsl'; New-Item -ItemType Directory -Force (Split-Path (Join-Path $Worktree $a2)) | Out-Null

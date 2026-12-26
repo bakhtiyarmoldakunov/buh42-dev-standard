@@ -694,6 +694,47 @@ function Test-D6ConsumerNamed([string[]]$desc, [string]$name) {
         $_ -match '(?i)(![0-9]+|следующ\w*\s+(запрос|итераци))' }).Count -gt 0
 }
 # <д6-ложные-конец>
+# <д6-202-начало>
+# №202 (проверка !247): попутная правка без теста или ручного случая (раздел «Попутно» или строка карты правок со словом
+# «попутно»; названный Тест_… ищется в тестовом расширении); раздел «Проверки» нет, строка проверки без хеша или код (src/)
+# менялся после её коммита (после переноса ветки проверку повторить); параметры &НаСервереБезКонтекста без Знач.
+function Get-D6DescWarn([string[]]$dl) {
+    $w = New-Object Collections.ArrayList; $sec = ''; $n = 0; $hasChecks = $false
+    $hexRx = '(?<![0-9a-fA-F])(?=[0-9]*[a-f])[0-9a-f]{7,40}(?![0-9a-fA-F])'   # хотя бы одна буква: число из цифр - не хеш
+    foreach ($x in $dl) { $n++
+        if ($x -match '^\s*#{1,6}\s*(.+)$' -or $x -match '^\s*\*\*([^*]+)\*\*\s*:?\s*$') { $sec = $Matches[1].Trim(); if ($sec -match '(?i)^проверк') { $hasChecks = $true }; continue }
+        if ($x -notmatch '^\s*([-*]|\d+[.)]|\|)\s*\S' -or $x -match '^\s*\|\s*-{3}') { continue }
+        $q = $x.Trim(); if ($q.Length -gt 80) { $q = $q.Substring(0, 80) + '…' }
+        if ($sec -match '(?i)^попутно' -or $x -match '(?i)(?<![\wА-Яа-яЁё])попутн') {
+            $tn = @([regex]::Matches($x, 'Тест_[\wА-Яа-яЁё]+') | ForEach-Object { $_.Value })
+            if ($x -notmatch '(?i)(Тест_\S|вручную\s*:)') { [void]$w.Add("  - описание, строка ${n}: «$q» - попутная правка без теста или ручного случая («Тест_<имя>» или «вручную: …», №202)") }
+            foreach ($t in $tn) { if (-not @(& git -c core.quotepath=off -C $Worktree grep -l -w -F -e $t -- 'src/extensions/Buh42_CRM_Tests/' 2>$null).Count) {
+                [void]$w.Add("  - описание, строка ${n}: тест $t не найден в тестовом расширении (№202)") } }
+        }
+        if ($sec -match '(?i)^проверк' -and $x -match '(?i)(порч|покрыт|прогон|стенд|BSL|YaXUnit|check-before-commit)') {
+            $hm = @([regex]::Matches($x, $hexRx) | ForEach-Object { $_.Value })
+            if (-not $hm.Count) { [void]$w.Add("  - описание, строка ${n}: «$q» - проверка без короткого хеша коммита, на котором снята (№202)"); continue }
+            $fresh = $false
+            foreach ($h in $hm) {
+                if ($StateHash -and $StateHash.StartsWith($h)) { $fresh = $true; continue }
+                & git -C $Worktree cat-file -e "$h^{commit}" 2>$null; if ($LASTEXITCODE -ne 0) { continue }
+                & git -C $Worktree diff --quiet $h -- 'src/' 2>$null; if ($LASTEXITCODE -eq 0) { $fresh = $true } }
+            if (-not $fresh) { [void]$w.Add("  - описание, строка ${n}: «$q» - код (src/) менялся после коммита проверки или коммита нет в копии: повторить проверку на текущем коде (№202)") }
+        }
+    }
+    if ($dl.Count -and -not $hasChecks) { [void]$w.Add("  - описание: нет раздела «Проверки» (машинные проверки с коротким хешем коммита, №202)") }
+    return , $w
+}
+function Test-D6Znach([string[]]$ls, [int]$ln) {
+    # заголовок метода на строке $ln с &НаСервереБезКонтекста строкой выше: параметры без Знач
+    if ($ln -lt 2 -or $ln -gt $ls.Count -or $ls[$ln - 1] -notmatch '^\s*(Процедура|Функция)\s+[\wА-Яа-яЁё]+\s*\(([^)]*)\)') { return '' }
+    $prm = $Matches[2]; $k = $ln - 2; $isNbk = $false
+    while ($k -ge 0 -and $ls[$k] -match '^\s*&') { if ($ls[$k] -match '^\s*&НаСервереБезКонтекста') { $isNbk = $true }; $k-- }
+    if (-not $isNbk) { return '' }
+    $no = @(@($prm -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch '^Знач\s' } | ForEach-Object { ($_ -replace '=.*$', '').Trim() })
+    return ($no -join ', ')
+}
+# <д6-202-конец>
 $style = New-Object Collections.ArrayList
 $plusWarn = New-Object Collections.ArrayList
 # «ё» в строке (теста или рабочего кода) допустима только внутри литералов и только в словах, которые уже есть в рабочем
@@ -980,6 +1021,8 @@ foreach ($a in $added) {
     if ($text -notmatch '^\s*//' -and $text -match '(?<![\wА-Яа-яЁё.])Лев\s*\([^;]*,\s*(\d{3,})\s*\)' -and [int]$Matches[1] -ge 100 -and $text -notmatch '(ТекстБезНомеров|ТекстОшибкиДляЖурнала|ТекстБезДлинныхЧисел|НачалоТекстаБезДлинныхЧисел)\s*\(') {
         [void]$warn6.Add("  - $($a[0]):$($a[1]) обрезка Лев(..., $($Matches[1])) без маски номеров в строке: маска раньше обрезки? (О17)")
     }
+    $zn = Test-D6Znach (Read-D6Lines $a[0]) ([int]$a[1])
+    if ($zn) { [void]$warn6.Add("  - $($a[0]):$($a[1]) &НаСервереБезКонтекста, параметры без Знач: $zn - сверить со стандартом (№202)") }
     if ($text -match '^\s*(Функция|Процедура)\s+([\wА-Яа-яЁё]+)\s*\(.*\)\s*Экспорт') { [void]$newExports.Add(@($a[0], $a[1], $Matches[2])) }
 }
 $mrDesc = if ($MrDescription -and (Test-Path -LiteralPath $MrDescription)) { @(Get-Content -LiteralPath $MrDescription -Encoding UTF8) } else { @() }
@@ -993,6 +1036,7 @@ if ($MrDescription -and (Test-Path -LiteralPath $MrDescription)) {
     $ids = @($dl | Where-Object { $_ -match '(КП-\d|(?<![\wА-Яа-яЁё])К-\d|ред\.\s*\d|(?<![\wА-Яа-яЁё])п\.\s*\d|№\s*\d)' })
     if ($ids.Count) { [void]$warn6.Add("  - описание: внутренние номера в первых 40 строках ($($ids.Count) строк): читателю без постановки они непонятны") }
 } elseif ($MrDescription) { [void]$warn6.Add("  - нет файла описания $MrDescription") }
+if ($MrDescription -and (Test-Path -LiteralPath $MrDescription)) { foreach ($w in (Get-D6DescWarn @(Get-Content -LiteralPath $MrDescription -Encoding UTF8))) { [void]$warn6.Add($w) } }
 # Ограничения и «не проверено» в описании - только решением пользователя (№186, мера Р4): строка без ссылки на решение - предупреждение.
 if ($MrDescription -and (Test-Path -LiteralPath $MrDescription)) {
     $dlN = 0
@@ -1132,7 +1176,7 @@ if ($OldBranch -or $OldBranch185) {
     $d9 = New-Object Collections.ArrayList
 }
 $w6Text = "предупреждений: $($warn6.Count)"
-if ($warn6.Count) { $w6Text += "`n" + (($warn6 | Select-Object -First 40) -join "`n") }
+if ($warn6.Count) { $w6Text += "`n" + (($warn6 | Select-Object -First 80) -join "`n") }   # №202: 80, новые виды не вытесняют старые
 Step 'д6. Предупреждения для ревью (не блокируют)' $true $w6Text
 Step 'д7. Обрезка без маски номеров' ($cutBad.Count -eq 0) $($(if ($cutWarn.Count) { "в незадетых процедурах (вне запроса, долг №22): $($cutWarn.Count); " } else { '' }) + $(if ($cutBad.Count) { "найдено: $($cutBad.Count) (маска номеров до обрезки или единая функция маски и обрезки; не чужой текст - комментарий «// обрезка своего текста: <почему>»)`n" + ($cutBad -join "`n") } else { 'нет' }))
 Step 'д8. Журнал и ожидания в тестах, история ревью в комментариях' ($d8.Count -eq 0) $(if ($d8.Count) { "найдено: $($d8.Count)`n" + (@($d8 | Select-Object -First 30) -join "`n") } else { 'нет' })
