@@ -99,9 +99,9 @@ function Get-StepMark($s, [string]$name) { if ($s.Ok) { 'пройден' } elsei
 # --- (а) файлы: изменения рабочей копии относительно базы, включая незакоммиченные и новые
 $branch = (Invoke-GitText @('rev-parse', '--abbrev-ref', 'HEAD')) -join ''
 if ($Name) { $branch = $Name }
-$changed = @(Invoke-GitText @('diff', '--name-only', $Base)) + @(Invoke-GitText @('ls-files', '--others', '--exclude-standard')) |
-    Where-Object { $_ } | Sort-Object -Unique
-$deleted = @(Invoke-GitText @('diff', '--name-only', '--diff-filter=D', $Base)) | Where-Object { $_ }
+$changed = @(@(Invoke-GitText @('diff', '--name-only', $Base)) + @(Invoke-GitText @('ls-files', '--others', '--exclude-standard')) |
+    Where-Object { $_ } | Sort-Object -Unique)
+$deleted = @(@(Invoke-GitText @('diff', '--name-only', '--diff-filter=D', $Base)) | Where-Object { $_ })
 $sha = [Security.Cryptography.SHA256]::Create()
 $sb = New-Object Text.StringBuilder
 foreach ($f in $changed) {
@@ -148,6 +148,20 @@ $OldBranch185 = [bool]($firstOwn185 -and [DateTimeOffset]::Parse($firstOwn185) -
 # Корни, где анализатор видит метаданные (№185): основная конфигурация у новых веток; расширения - только с -BslWithMetadata
 # (пока не проверены ложные «нет объекта» на втором компьютере); -BslNoMetadata - прежний способ для всех.
 $MetaRoots = @(if (-not $BslNoMetadata) { if ($BslWithMetadata -or -not $OldBranch185) { 'src/configuration' } }) + @(if ($BslWithMetadata -and -not $BslNoMetadata) { 'src/extensions/*' })
+# <путь-бсл-начало>
+function Get-BslRelPath([string]$lp, [string]$relBase, [string]$srcRel, $set) {
+    # №189: путь файла из отчёта анализатора -> путь в рабочей копии. С метаданными анализатор пишет путь от каталога
+    # исходников, приставленный к своему текущему каталогу, - тогда узнаём файл по хвосту, только среди файлов этого корня.
+    if ($lp.StartsWith($relBase, [StringComparison]::OrdinalIgnoreCase)) { $rel = $lp.Substring($relBase.Length); if ($set.Contains($rel)) { return $rel } }
+    $best = $null
+    foreach ($f in $set) {
+        if ($srcRel -and -not $f.StartsWith($srcRel, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $tail = '/' + $f.Substring($srcRel.Length)
+        if ($lp.EndsWith($tail, [StringComparison]::OrdinalIgnoreCase) -and (-not $best -or $f.Length -gt $best.Length)) { $best = $f }
+    }
+    $best
+}
+# <путь-бсл-конец>
 $script:bslAsk = @()   # №187: находки анализатора, по которым ревьюер обязан ответить
 # --- (б) BSL LS по измененным .bsl: версия ветки и версия базы, новые замечания - разница
 $bsl = @($changed | Where-Object { $_ -like '*.bsl' -and (Test-Path -LiteralPath (Join-Path $Worktree $_)) })
@@ -172,8 +186,8 @@ else {
         $oldWtOk = $LASTEXITCODE -eq 0
         if (-not $oldWtOk) { $bslOk = $false }
         foreach ($r in $roots) {
-            [void]$runs.Add(@('new', (Join-Path $Worktree $r), $Worktree))
-            if ($oldWtOk -and (Test-Path -LiteralPath (Join-Path $oldWt $r))) { [void]$runs.Add(@('old', (Join-Path $oldWt $r), $oldWt)) }
+            [void]$runs.Add(@('new', (Join-Path $Worktree $r), $Worktree, "$r/"))
+            if ($oldWtOk -and (Test-Path -LiteralPath (Join-Path $oldWt $r))) { [void]$runs.Add(@('old', (Join-Path $oldWt $r), $oldWt, "$r/")) }
         }
     }
     if ($copyFiles.Count) {
@@ -187,7 +201,7 @@ else {
                 [IO.File]::WriteAllText($o, (($old -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $true))
             }
         }
-        foreach ($kind in 'new', 'old') { [void]$runs.Add(@($kind, (Join-Path $Work "bsl-$kind"), (Join-Path $Work "bsl-$kind"))) }
+        foreach ($kind in 'new', 'old') { [void]$runs.Add(@($kind, (Join-Path $Work "bsl-$kind"), (Join-Path $Work "bsl-$kind"), '')) }
     }
     foreach ($kind in 'new', 'old') { $diag[$kind] = @{} }
     $ri = 0
@@ -196,17 +210,19 @@ else {
         $out = Join-Path $Work "bsl-rep-$ri"
         New-Item -ItemType Directory -Force $out | Out-Null
         $p = Start-Process -FilePath $Java -ArgumentList @('-Xmx4g', '-Dserver.port=0', '-jar', "`"$BslJar`"", 'analyze', '-q', '-s', "`"$src`"",
-            '-w', "`"$src`"", '-c', "`"$BslRules`"", '-r', 'json', '-o', "`"$out`"") -PassThru -WindowStyle Hidden
+            '-w', "`"$src`"", '-c', "`"$BslRules`"", '-r', 'json', '-o', "`"$out`"") -PassThru -WindowStyle Hidden -WorkingDirectory $src
         if (-not $p.WaitForExit(1800000)) { Stop-Process -Id $p.Id -Force; $bslOk = $false; continue }
         $json = Get-ChildItem $out -Filter *.json | Select-Object -First 1
         if ($json) {
             $r = Get-Content $json.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
             foreach ($fi in $r.fileinfos) {
-                # Путь в отчете анализатора - URI; относительный путь - от каталога рабочей копии (или от каталога src).
+                # Путь в отчете анализатора - URI; относительный путь - от каталога рабочей копии (или по хвосту, №189).
                 $lp = ([uri]$fi.path).LocalPath -replace '\\', '/'
-                $rel = if ($lp.StartsWith($relBase, [StringComparison]::OrdinalIgnoreCase)) { $lp.Substring($relBase.Length) } else { $lp.Substring($lp.IndexOf('/src/') + 1) }
-                if (-not $bslSet.Contains($rel)) { continue }   # корень целиком: в отчёт только изменённые файлы
+                $rel = Get-BslRelPath $lp $relBase $run[3] $bslSet
+                if (-not $rel) { continue }   # корень целиком: в отчёт только изменённые файлы
                 foreach ($d in $fi.diagnostics) {
+                    # №189: из корня расширения основную конфигурацию не видно - заимствованные модули и объекты дают ложные находки
+                    if ($run[3] -like 'src/extensions/*' -and $d.code -in @('MissingCommonModuleMethod', 'QueryToMissingMetadata', 'CommonModuleInvalidType')) { continue }
                     # Числа в тексте (сложность 61 -> 62) не делают старое замечание новым. Исключение - число параметров:
                     # метод, у которого параметров стало больше (5 -> 7), - новое замечание.
                     $msg = if ($d.code -eq 'NumberOfParams') { $d.message } else { $d.message -replace '\d+', '#' }
@@ -223,7 +239,7 @@ else {
     if ($diag.ContainsKey('new')) {
         foreach ($k in $diag['new'].Keys) {
             $was = if ($diag['old'] -and $diag['old'].ContainsKey($k)) { $diag['old'][$k].Count } else { 0 }
-            $items = $diag['new'][$k] | Sort-Object Line
+            $items = @($diag['new'][$k] | Sort-Object Line)   # №189: без @() одиночное замечание в PowerShell 5.1 без Count - терялось
             if ($items.Count -gt $was) { $items | Select-Object -Skip $was | ForEach-Object { [void]$new.Add([pscustomobject]@{ File = $k.Split('|')[0]; Line = $_.Line; Code = $_.Code; Severity = $_.Severity }) } }
         }
     }
@@ -469,7 +485,7 @@ foreach ($f in (Invoke-GitText @('ls-files', '--others', '--exclude-standard')))
     $i = 0; foreach ($l in [IO.File]::ReadAllLines($full)) { $i++; [void]$added.Add(@($f, $i, $l)) }
 }
 function Test-InnChecksum([string]$v) {
-    $d = $v.ToCharArray() | ForEach-Object { [int]::Parse([string]$_) }
+    $d = @($v.ToCharArray() | ForEach-Object { [int]::Parse([string]$_) })
     if ($d.Count -eq 10) {
         $k = 2, 4, 10, 3, 5, 9, 4, 6, 8; $c = 0; for ($i = 0; $i -lt 9; $i++) { $c += $k[$i] * $d[$i] }
         return ($c % 11 % 10) -eq $d[9]
