@@ -73,6 +73,14 @@ $rows = @("| ${f}:6 | > -> >= | Тест_А |", "| ${f}:5 | а | Т |", "| ${f}:
 $sj = $staleRows -join ' '
 Check 'порча задетой строки и незадетой строки задетого метода - приняты' ($sj -notmatch "${f}:6(?!\d)" -and $sj -notmatch "${f}:5(?!\d)")
 Check 'порча в незадетом методе, за концом файла, в другом файле - названы' ($staleRows.Count -eq 4 -and $sj -match "${f}:2(?!\d)" -and $sj -match "${f}:9" -and $sj -match ':40')
+# №201: ответ по клеткам условия - по строке на клетку
+$bK = [regex]::Match($src, '(?s)# <клетки-е2-начало>[^\r\n]*\r?\n(.*?)# <клетки-е2-конец>').Groups[1].Value
+Check 'блок клеток е2 найден' ([bool]$bK.Trim())
+$azAsk = @("  - ${f}:2 клетки условия из 2 признаков: 3 клеток (каждый) - по строке", "  - ${f}:9 клетки условия из 2 признаков: 3 клеток (каждый) - по строке")
+$roundText = "| ${f}:2 | А ложь | Тест_1 |`n| ${f}:2 | Б ложь | Тест_2 |`n| ${f}:2 | обе | Тест_3 |`n| ${f}:9 | А ложь | Тест_4 |"
+$revBad = New-Object Collections.ArrayList
+. ([scriptblock]::Create($bK))
+Check 'три строки на три клетки - принято, одна на три - названо' ($revBad.Count -eq 1 -and $revBad[0] -match ':9: строк ответа 1, клеток 3')
 # (4) вопрос описи «запись в журнал»: маска в методе есть - вопроса нет
 . (Join-Path $PSScriptRoot '..\scripts\analiz-pravki.ps1')
 $a2 = 'src/configuration/CommonModules/Ж/Ext/Module.bsl'; New-Item -ItemType Directory -Force (Split-Path (Join-Path $Worktree $a2)) | Out-Null

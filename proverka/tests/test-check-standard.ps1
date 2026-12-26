@@ -86,6 +86,28 @@ Case 'повтор, просроченный долг класса' ($rp + 'от
 Case 'просроченный долг, решение пользователя' ($rp + 'ответ внешней системы, повтор: да; в коде: невозможно, нет общей точки входа; решение пользователя №250 |') 'pravila/kod-1c.md' 0
 Case 'сделанный долг не мешает' ($rp + 'старый класс, повтор: да; в коде: невозможно, нет общей точки входа |') 'pravila/kod-1c.md' 0
 Case 'нет поля повтора' '| 8 | y | ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: {H} |' 'pravila/kod-1c.md' 1
+# случай экзамена (№201): мера по внешнему замечанию - со случаем набора экзамена или причиной, почему случая нет
+git reset -q --hard
+New-Item -ItemType Directory proverka/ekzamen -Force | Out-Null
+Set-Content proverka/ekzamen/nabor.md "| Случай | Запрос |`n| E17 | !999 |"; git add -A; git commit -qm nabor
+$re = '| 8 | y | мера по внешнему замечанию !999. ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: {H}, класс: тест, повтор: нет'
+Case 'внешнее замечание без случая экзамена' ($re + ' |') 'pravila/kod-1c.md' 1
+Case 'внешнее замечание, случай есть в наборе' ($re + '; случай экзамена: E17 |') 'pravila/kod-1c.md' 0
+Case 'внешнее замечание, случая нет в наборе' ($re + '; случай экзамена: E18 |') 'pravila/kod-1c.md' 1
+Case 'внешнее замечание, случай не нужен с причиной' ($re + '; случай экзамена: нет, замечание об оформлении описания |') 'pravila/kod-1c.md' 0
+Case 'внешнее замечание, кириллическая Е' ($re + '; случай экзамена: Е17 |') 'pravila/kod-1c.md' 1
+Case 'старый случай без его запроса в строке' ('| 8 | y | мера по внешнему замечанию. ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: {H}, класс: тест, повтор: нет; случай экзамена: E17 |') 'pravila/kod-1c.md' 1
+git reset -q --hard; New-Item -ItemType Directory pravila -Force | Out-Null; Set-Content pravila/schetchik-zamechaniy.md '| № | Что |'; git add -A; git commit -qm sch
+function CaseSch([string]$name, [string]$row, [int]$want) {
+    git reset -q --hard; Add-Content pravila/kod-1c.md 'слово1 слово2'; Add-Content pravila/schetchik-zamechaniy.md '| 1 | замечание |'; git add -A
+    $h = (@(& $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Hash 2>$null) -match '^дифф: ' | Select-Object -First 1) -replace '^дифф: (\w+).*$', '$1'
+    Add-Content resheniya/process.md ($row -replace '\{H\}', $h); git add -A
+    $out = & $ps -NoProfile -File proverka/scripts/check-standard.ps1 -Staged
+    if ($LASTEXITCODE -ne $want) { $script:fails += "${name}: код $LASTEXITCODE, ждали $want ($($out -join ' '))" }
+}
+CaseSch 'строка в счётчике замечаний без слова «внешнее» - нужен случай' '| 8 | y | мера. ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: {H}, класс: тест, повтор: нет |' 1
+CaseSch 'строка в счётчике, «случай экзамена: нет, почему»' '| 8 | y | мера. ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: {H}, класс: тест, повтор: нет; случай экзамена: нет, замечание об оформлении описания |' 0
+Case 'не внешнее замечание - случай не требуется' ('| 8 | y | мера по своей проверке. ИКР 78 = 27+17+12+9+8+5, оценил: ikr-checker, дифф: {H}, класс: тест, повтор: нет |') 'pravila/kod-1c.md' 0
 # экзамен ревьюера (№190): после исходного отчёта правка задания - только со свежим отчётом на новое задание
 git reset -q --hard
 New-Item -ItemType Directory proverka/ekzamen/otchety -Force | Out-Null

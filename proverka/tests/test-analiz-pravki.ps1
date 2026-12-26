@@ -186,5 +186,31 @@ $abfR2 = @{ $rm = (New-Object 'Collections.Generic.HashSet[int]') }; [void]$abfR
 $laR2 = Find-AzLoopAccess $wt $abfR2 $idxR
 $rr2 = Find-AzReachLoops $wt $abfR2 $idxR (@($laR2.Direct) + @($laR2.Indirect))
 Check 'задетая строка цикла уже в д10 - второй раз не пишется' ($laR2.Direct.Count -eq 1 -and @($rr2).Count -eq 0)
+# №201: клетки условия и входа, перехваты тестового расширения - строки для отдельного проверяющего клеток
+$cl = 'src/configuration/CommonModules/К1/Ext/Module.bsl'
+Put $cl @('Функция Отбор(Вид, Знач Сумма = 0) Экспорт', '	Если Вид = 1 И Сумма > 0 ИЛИ Вид = 2 Тогда', '		Возврат 1;', '	КонецЕсли;', '	Если Вид = 3 Тогда', '	КонецЕсли;', 'КонецФункции')
+$tx = 'src/extensions/Buh42_CRM_Tests/CommonModules/К1/Ext/Module.bsl'
+Put $tx @('&Вместо("Отбор")', 'Функция Т_Отбор(Вид, Сумма)', '	Возврат ПродолжитьВызов(Вид, Сумма);', 'КонецФункции', '&После("Старое")', 'Процедура Т_Старое()', 'КонецПроцедуры')
+Put 'src/configuration/CommonModules/К1.xml' @('<Server>true</Server><ExternalConnection>true</ExternalConnection>')
+$abfK = @{ $cl = (New-Object 'Collections.Generic.HashSet[int]'); $tx = (New-Object 'Collections.Generic.HashSet[int]') }
+0..6 | ForEach-Object { [void]$abfK[$cl].Add($_) }; 0..3 | ForEach-Object { [void]$abfK[$tx].Add($_) }
+$ca = (Get-AzCellAsks (Get-AzConditions $wt $abfK) (Get-AzInventory $wt $abfK).Rows) -join "`n"
+Check 'клетки: условие из 3 признаков - строка, простое условие - нет' ($ca -match 'К1/Ext/Module\.bsl:2 клетки условия из 3 признаков: 4 клеток' -and $ca -notmatch 'Module\.bsl:5 ')
+Check 'клетки смешанного И/ИЛИ - по скобкам' ($ca -match 'Module\.bsl:2 клетки .*по скобкам')
+Check 'клетки входа экспортной с параметрами (без Знач и значения по умолчанию)' ($ca -match 'Module\.bsl:1 клетки входа Отбор\(Вид, Сумма\)')
+$ia = (Get-AzInterceptAsks $wt $abfK) -join "`n"
+Check 'перехват: объект, метод и контекст модуля' ($ia -match 'Tests/CommonModules/К1/Ext/Module\.bsl:1 перехват &Вместо\("Отбор"\) объекта CommonModules/К1/Module; контекст модуля: ExternalConnection, Server')
+Check 'незадетый перехват - без строки' ($ia -notmatch 'Старое')
+$c2 = 'src/configuration/CommonModules/К2/Ext/Module.bsl'
+Put $c2 @('Функция А(Х) Экспорт', '	Если Х = 1 ИЛИ Х = 2 Тогда', '	КонецЕсли;', '	Возврат 1;', 'КонецФункции')
+$tm = 'src/extensions/Buh42_CRM_Tests/Catalogs/Аккаунты/Ext/ManagerModule.bsl'
+Put $tm @('&Вместо("ПередЗаписью")', 'Процедура Т_ПЗ(Отказ)', 'КонецПроцедуры', 'Процедура Создать() Экспорт', '	О.ОбменДанными.Загрузка = Истина;', '	О.Записать();', 'КонецПроцедуры')
+$abf2 = @{ $c2 = (New-Object 'Collections.Generic.HashSet[int]'); $tm = (New-Object 'Collections.Generic.HashSet[int]') }; [void]$abf2[$c2].Add(1); 0..6 | ForEach-Object { [void]$abf2[$tm].Add($_) }
+$ca2 = (Get-AzCellAsks (Get-AzConditions $wt $abf2) (Get-AzInventory $wt $abf2).Rows) -join "`n"
+Check 'клетки ИЛИ - каждый истинен при остальных ложных' ($ca2 -match 'К2/Ext/Module\.bsl:2 клетки условия из 2 признаков: 3 клеток \(каждый признак истинен при остальных ложных')
+Check 'клетки входа - нет, если заголовок старого метода не задет' ($ca2 -notmatch 'клетки входа')
+$ia2 = (Get-AzInterceptAsks $wt $abf2) -join "`n"
+Check 'перехват модуля менеджера: контекст и ОбменДанными.Загрузка у обработчика записи' ($ia2 -match 'ManagerModule\.bsl:1 перехват &Вместо\("ПередЗаписью"\).*контекст модуля менеджера.*ОбменДанными\.Загрузка учтён')
+Check 'экспортный метод теста пишет в режиме загрузки - строка' ($ia2 -match 'ManagerModule\.bsl:4 Создать пишет в режиме ОбменДанными\.Загрузка')
 Remove-Item -Recurse -Force $wt -ErrorAction SilentlyContinue
 if ($fail) { "провалено: $fail"; exit 1 } else { 'все проверки прошли'; exit 0 }

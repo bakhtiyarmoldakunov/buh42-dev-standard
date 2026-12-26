@@ -1020,8 +1020,9 @@ if (Test-Path -LiteralPath $azFile) {
     $azUnusedAt = @($azInv.Unused | ForEach-Object { if ($_ -match '^\s*-\s*(\S+:\d+) ') { $Matches[1] } })
     $bslAskD = @($script:bslAsk | Where-Object { -not ($_ -match '^\s*-\s*(\S+:\d+) UnusedLocalMethod' -and $azUnusedAt -contains $Matches[1]) })
     # <дубль-конец>
-    $azAsk = @($azInv.Ask) + @($azStd) + @($bslAskD); foreach ($azx in $azAsk) { [void]$warn6.Add($azx) }
     $azConds = Get-AzConditions $Worktree $addedByFile   # ArrayList: без @(), иначе массив из одного списка
+    $azCells = @(Get-AzCellAsks $azConds $azInv.Rows) + @(Get-AzInterceptAsks $Worktree $addedByFile)   # №201: клетки - ответ отдельного проверяющего клеток
+    $azAsk = @($azInv.Ask) + @($azStd) + @($bslAskD) + @($azCells); foreach ($azx in $azAsk) { [void]$warn6.Add($azx) }
     $azOk = $true
 }
 foreach ($azx in $d10w) { [void]$warn6.Add("$azx (через функцию: ревьюер считает ошибкой без пометки исключения, №186)") }
@@ -1289,6 +1290,14 @@ if ($azOk -and ($ReviewRounds.Count -or (($revRound -ge 2 -or $azAsk.Count) -and
     $revBad = Test-AzReviewRounds $ReviewRounds $Worktree $azTestText $FeatureJournal
     # Опасные сочетания из описи (д6 «право», «источник текста») - ответ ревьюера по каждой строке в отчётах кругов.
     $roundText = (@($ReviewRounds | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-Content -LiteralPath $_ -Raw -Encoding UTF8 }) -join "`n")
+    # <клетки-е2-начало>
+    # №201: строка клеток условия - по строке ответа на каждую клетку (место «файл:строка» в стольких строках отчётов)
+    $rtLines = @($roundText -split "\r?\n")
+    foreach ($aw in @($azAsk | Where-Object { $_ -match 'клетки условия из \d+ признаков: (\d+) клеток' })) {
+        $need = [int]([regex]::Match($aw, ': (\d+) клеток').Groups[1].Value); $plc = [regex]::Match($aw, '^\s*-\s*([^\s]+:\d+)').Groups[1].Value; $pl = [regex]::Escape($plc) + '(?!\d)'
+        $got = @($rtLines | Where-Object { $_ -match $pl }).Count
+        if ($got -gt 0 -and $got -lt $need) { [void]$revBad.Add("  - клетки ${plc}: строк ответа $got, клеток $need (по строке на клетку, №201)") } }
+    # <клетки-е2-конец>
     foreach ($aw in $azAsk) { if ($aw -match '^\s*-\s*([^\s]+:\d+)' -and $roundText -notmatch ([regex]::Escape($Matches[1]) + '(?!\d)')) { [void]$revBad.Add("  - нет ответа ревьюера по строке описи $($Matches[1]) (д6, №186)") } }
     if ($revBad.Count) { $revOk = $false; $revText += "`nнаходки не закрыты (№186):`n" + ($revBad -join "`n") } elseif ($ReviewRounds.Count) { $revText += "`nзакрытие находок по $($ReviewRounds.Count) отчётам: все закрыты" }
 }

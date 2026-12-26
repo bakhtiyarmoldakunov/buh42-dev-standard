@@ -97,6 +97,28 @@ function Test-Repeat([string]$r, [string[]]$diffArgs) {
     $null
 }
 
+function Test-ExamCase([string]$r, [string[]]$diffArgs) {
+    # №201: мера по внешнему замечанию - сначала случай в наборе экзамена (proverka/ekzamen/nabor.md), потом правило.
+    # Мера по внешнему замечанию: правка добавляет строку в pravila/schetchik-zamechaniy.md или строка журнала говорит о внешнем
+    # замечании. Тогда в строке «случай экзамена: E№» - случай новый в наборе этой правки или его «Запрос» (!N) назван в строке,
+    # или «случай экзамена: нет, <почему>».
+    $ErrorActionPreference = 'Continue'
+    $cntAdded = @(& git -C $Repo diff @diffArgs -U0 -- 'pravila/schetchik-zamechaniy.md' 2>$null | Where-Object { $_ -match '^\+\|' }).Count
+    if (-not $cntAdded -and $r -notmatch '(?i)внешн\w*\s+(замечани|ревью|проверяющ)') { return $null }
+    if ($r -match 'случай экзамена:\s*нет,\s*\S.{9,}') { return $null }
+    $m = [regex]::Match($r, 'случай экзамена:\s*([EЕ])(\d{2,3})')
+    if (-not $m.Success) { return 'мера по внешнему замечанию без «случай экзамена: E№» или «случай экзамена: нет, <почему>» (№201)' }
+    $id = 'E' + $m.Groups[2].Value
+    if ($m.Groups[1].Value -ne 'E') { return "«случай экзамена: $($m.Groups[1].Value)$($m.Groups[2].Value)» - нужна латинская E ($id) (№201)" }
+    $spec = if ($diffArgs[0] -eq '--cached') { ':proverka/ekzamen/nabor.md' } else { "$($diffArgs[1]):proverka/ekzamen/nabor.md" }
+    $row = @(& git -C $Repo show $spec 2>$null | Where-Object { $_ -match "^\|\s*$id\s*\|" })
+    if (-not $row.Count) { return "случая $id нет в proverka/ekzamen/nabor.md (№201)" }
+    $isNew = @(& git -C $Repo diff @diffArgs -U0 -- 'proverka/ekzamen/nabor.md' 2>$null | Where-Object { $_ -match "^\+\|\s*$id\s*\|" }).Count -gt 0
+    $mr = [regex]::Match($row[0], '!\d+').Value
+    if (-not $isNew -and -not ($mr -and $r -match ([regex]::Escape($mr) + '(?!\d)'))) { return "случай $id не новый в этой правке и его запрос ($mr) в строке не назван (№201)" }
+    return $null
+}
+
 function Test-Change([string[]]$files, [string[]]$added, [string]$label, [string[]]$diffArgs, [string]$baseRev) {
     $rules = Get-RuleFiles $files
     if ($rules.Count -eq 0) { return @{ Ok = $true; Text = "${label}: правил не задето" } }
@@ -126,6 +148,8 @@ function Test-Change([string[]]$files, [string[]]$added, [string]$label, [string
         if ($r -notmatch "дифф:\s*$hash") { $bad += "нет «дифф: $hash» - балл ставили не этой правке (скрипт с ключом -Hash)"; continue }
         $rep = Test-Repeat $r $diffArgs
         if ($rep) { $bad += $rep; continue }
+        $exc = Test-ExamCase $r $diffArgs
+        if ($exc) { $bad += $exc; continue }
         return @{ Ok = $true; Text = "${label}: ИКР $total, дифф $hash" }
     }
     $why = if ($bad.Count) { $bad -join '; ' } else { "в resheniya/process.md нет новой строки с «ИКР NN = a+b+c+d+e+f, оценил: ikr-checker, дифф: $hash»" }

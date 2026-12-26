@@ -259,7 +259,9 @@ function Get-AzInventory([string]$wt, $addedByFile) {
             if ($body -match 'ПравоДоступа\s*\(|ВыполнитьПроверкуПравДоступа\s*\(|РольДоступна\s*\(|ПроверитьПрав') { $sign += 'проверка прав' }
             if ($body -match 'ЗаписьЖурналаРегистрации\s*\(') { $sign += 'журнал' }
             $callsIn = @([regex]::Matches(($clean -replace "(?m)^[ \t]*(Асинх[ \t]+)?(Процедура|Функция)[ \t]+$([regex]::Escape($name))[ \t]*\(", ''), "(?<![\wА-Яа-яЁё])$([regex]::Escape($name))\s*\(")).Count
-            [void]$rows.Add([pscustomobject]@{ File = $f; Line = $s0 + 1; Name = $name; New = $isNew; Kind = $kind; Signs = ($sign -join ', '); CallsInModule = $callsIn })
+            $prm = [regex]::Match(($raw[$s0..([Math]::Min($e0, $s0 + 5))] -join ' '), '\(([^)]*)\)').Groups[1].Value
+            $prm = ((@($prm -split ',') | ForEach-Object { ($_ -replace '=.*$', '' -replace '^\s*Знач\s+', '').Trim() } | Where-Object { $_ }) -join ', ')
+            [void]$rows.Add([pscustomobject]@{ File = $f; Line = $s0 + 1; Name = $name; New = $isNew; Kind = $kind; Signs = ($sign -join ', '); CallsInModule = $callsIn; Params = $prm; HdrTouched = $addedByFile[$f].Contains($s0) })
             # Опасные сочетания - строка, на которую ревьюер отвечает (Р2 с усилением): доступ с сервера к данным без проверки
             # прав (!214, !198, !162) и запись в журнал (источник текста: маска до обрезки, !223).
             if (-not $isTest) {
@@ -281,6 +283,65 @@ function Get-AzInventory([string]$wt, $addedByFile) {
     return [pscustomobject]@{ Rows = $rows; Unused = $unused; Ask = $ask }
 }
 
+# №201 (экзамен 26.12: 6 из 8 пропусков - «чего нет в коде или тестах»: клетка сочетаний, граница и тип поля входа). Строки,
+# на которые отвечает отдельный проверяющий клеток (grill-architecture, запуск «клетки»): условие из 2 и более признаков -
+# клетки «каждый признак ложен при остальных истинных» и «все истинны»; новый или изменённый экспортный метод рабочего кода
+# с параметрами (новый или с изменённым заголовком) - для каждого параметра пусто (Неопределено, пустая строка или коллекция), граница, другой тип.
+function Get-AzCellAsks($conds, $rows) {
+    $ask = New-Object Collections.ArrayList
+    foreach ($c in @($conds | Where-Object { $_.Signs -ge 2 })) {
+        # клетки по связке: у И каждый признак решает, когда остальные истинны; у ИЛИ - когда остальные ложны
+        $how = switch ($c.Op) { 'И' { 'каждый признак ложен при остальных истинных, все истинны' } 'ИЛИ' { 'каждый признак истинен при остальных ложных, все ложны' }
+            default { 'по скобкам: внутри И - признак ложен при остальных истинных, внутри ИЛИ - истинен при остальных ложных; плюс исход Истина и исход Ложь' } }
+        [void]$ask.Add("  - $($c.File):$($c.Start) клетки условия из $($c.Signs) признаков: $($c.Signs + 1) клеток ($how) - по строке на клетку: тест или находка (О10)") }
+    foreach ($r in @($rows | Where-Object { $_.Signs -match 'экспорт' -and $_.File -notlike 'src/extensions/Buh42_CRM_Tests/*' -and $_.Params -and ($_.New -or $_.HdrTouched) })) {
+        [void]$ask.Add("  - $($r.File):$($r.Line) клетки входа $($r.Name)($($r.Params)): по каждому параметру пусто, граница, другой тип - тест на каждую или находка (О4)") }
+    return , $ask
+}
+
+# №201 (экзамен 26.12: во всех трёх замерах не найдены точный объект перехвата и метода подмены, режим загрузки обмена,
+# контекст исполнения - О22 есть дословно): каждый задетый перехват (&Перед, &После, &Вместо, &ИзменениеИКонтроль) в тестовом
+# расширении - строка с объектом, методом и контекстом исполнения модуля, на которую отвечает проверяющий клеток.
+function Get-AzInterceptAsks([string]$wt, $addedByFile) {
+    $ask = New-Object Collections.ArrayList
+    foreach ($f in @($addedByFile.Keys | Sort-Object)) {
+        if ($f -notlike 'src/extensions/Buh42_CRM_Tests/*') { continue }
+        $full = Join-Path $wt $f; if (-not (Test-Path -LiteralPath $full)) { continue }
+        $raw = [IO.File]::ReadAllLines($full)
+        # объект: путь модуля в расширении без корня (CommonModules/Имя, Catalogs/Имя/ObjectModule ...)
+        $p = $f -split '/'; $obj = (($p[3..($p.Count - 1)] -join '/') -replace '/Ext/', '/' -replace '\.bsl$', '')
+        $ctx = if ($f -like '*/ManagerModule.bsl') { 'контекст модуля менеджера: сервер, внешнее соединение, толстый клиент (ЮТест и Мокито там есть только под #Если)' }
+            elseif ($f -like '*ObjectModule.bsl' -or $f -like '*RecordSetModule.bsl') { 'контекст модуля объекта: сервер, внешнее соединение (запись из обмена и обработок - ОбменДанными.Загрузка)' }
+            else { 'контекст: не определён' }
+        if ($p[3] -eq 'CommonModules') {
+            $xml = Join-Path $wt ("src/configuration/CommonModules/$($p[4]).xml"); $xe = Join-Path $wt ("src/extensions/Buh42_CRM_Tests/CommonModules/$($p[4]).xml")
+            $flags = @(@(foreach ($x in @($xml, $xe)) { if (Test-Path -LiteralPath $x) { $t = [IO.File]::ReadAllText($x)
+                foreach ($fl in 'Server', 'ClientManagedApplication', 'ExternalConnection', 'ServerCall') { if ($t -match "<$fl>true</$fl>") { $fl } } } }) | Sort-Object -Unique)
+            $ctx = if ($flags.Count) { 'контекст модуля: ' + ($flags -join ', ') } else { 'контекст модуля: не определён (нет XML)' }
+        } elseif ($f -like '*/Forms/*') { $ctx = 'контекст: форма (клиент и сервер, директивы методов)' }
+        for ($i = 0; $i -lt $raw.Count; $i++) {
+            if ($raw[$i] -notmatch '^\s*&(Перед|После|Вместо|ИзменениеИКонтроль)\s*\(\s*"([^"]+)"\s*\)') { continue }
+            $ann = $Matches[1]; $tgt = $Matches[2]
+            $h = $i + 1; while ($h -lt $raw.Count -and $raw[$h] -match '^\s*&') { $h++ }
+            $e = $h; while ($e + 1 -lt $raw.Count -and $raw[$e] -notmatch '^\s*Конец(Процедуры|Функции)') { $e++ }
+            $tch = $false; for ($k = $i; $k -le $e; $k++) { if ($addedByFile[$f].Contains($k)) { $tch = $true; break } }
+            if (-not $tch) { continue }
+            $load = if ($tgt -match '^(ПередЗаписью|ПриЗаписи|ПередУдалением|ОбработкаПроверкиЗаполнения|ПриКопировании|ОбработкаЗаполнения)$') { '; обработчик записи - ОбменДанными.Загрузка учтён?' } else { '' }
+            [void]$ask.Add("  - ${f}:$($i + 1) перехват &$ann(`"$tgt`") объекта $obj; $ctx$load - точный ли объект и метод подмены, модули тестов (ЮТест, Мокито) в этом контексте есть? (О22)")
+        }
+        # экспортные методы тестового расширения, которые пишут данные в режиме загрузки обмена (!198: СоздатьАккаунт/УдалитьАккаунт)
+        for ($i = 0; $i -lt $raw.Count; $i++) {
+            if ($raw[$i] -notmatch '^\s*(Процедура|Функция)\s+([\wА-Яа-яЁё]+)\s*\(.*\)\s*Экспорт') { continue }
+            $mn = $Matches[2]; $e = $i; while ($e + 1 -lt $raw.Count -and $raw[$e] -notmatch '^\s*Конец(Процедуры|Функции)') { $e++ }
+            $tch = $false; for ($k = $i; $k -le $e; $k++) { if ($addedByFile[$f].Contains($k)) { $tch = $true; break } }
+            if ($tch -and (($raw[$i..$e]) -join "`n") -match 'ОбменДанными\.Загрузка\s*=\s*Истина') {
+                [void]$ask.Add("  - ${f}:$($i + 1) $mn пишет в режиме ОбменДанными.Загрузка: какие обработчики записи и проверки пропущены, что тест из-за этого не видит, кто ещё вызывает метод? (О22)") }
+            $i = $e
+        }
+    }
+    return , $ask
+}
+
 # Признаки сложных условий (А3): у нового или изменённого условия «Если/ИначеЕсли/Пока … Тогда/Цикл» и «?(…)» из k
 # признаков (k-1 связок И/ИЛИ) в таблице порчи нужно k строк порчи на строках этого условия.
 function Get-AzConditions([string]$wt, $addedByFile) {
@@ -297,7 +358,9 @@ function Get-AzConditions([string]$wt, $addedByFile) {
             if (-not $cond) { continue }
             $n = [regex]::Matches($cond, '(?<![\wА-Яа-яЁё])(И|ИЛИ|AND|OR)(?![\wА-Яа-яЁё])', 'IgnoreCase').Count
             # №200: порча нужна каждому задетому условию (простому - одна строка), кроме «Пока Истина» и подобных
-            if ($cond.Trim() -notmatch '^(Истина|Ложь|True|False)$') { [void]$res.Add([pscustomobject]@{ File = $f; Start = $st.Start + 1; End = $st.End + 1; Signs = $n + 1 }) }
+            $ops = @([regex]::Matches($cond, '(?<![\wА-Яа-яЁё])(И|ИЛИ|AND|OR)(?![\wА-Яа-яЁё])', 'IgnoreCase') | ForEach-Object { if ($_.Value -match '^(ИЛИ|OR)$') { 'ИЛИ' } else { 'И' } } | Sort-Object -Unique)
+            $op = if ($ops.Count -gt 1) { 'смешанное' } elseif ($ops.Count) { $ops[0] } else { '' }
+            if ($cond.Trim() -notmatch '^(Истина|Ложь|True|False)$') { [void]$res.Add([pscustomobject]@{ File = $f; Start = $st.Start + 1; End = $st.End + 1; Signs = $n + 1; Op = $op }) }
         }
     }
     return , $res
