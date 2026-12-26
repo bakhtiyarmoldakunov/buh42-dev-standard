@@ -123,6 +123,13 @@ function InvOf([int[]]$lines) { $a = @{ $om = (New-Object 'Collections.Generic.H
 $iA = InvOf @(2); $iB = InvOf @(1); $iC = InvOf @(0); $iD = InvOf @(0, 1, 2, 3)
 Check 'опись: задета строка без доступа - без вопроса о правах, метод не новый' (-not (($iA.Ask -join ' ') -match 'Ч - доступ') -and -not @($iA.Rows)[0].New)
 Check 'опись: задета строка запроса - вопрос о правах' (($iB.Ask -join ' ') -match 'Module\.bsl:1 Ч - доступ')
+Put 'src/configuration/CommonModules/Опись2/Ext/Module.bsl' @('Функция Ш() Экспорт', '	Запрос = Новый Запрос;', '	Запрос.Текст = "ВЫБРАТЬ 1";', '	Возврат Запрос.Выполнить();', 'КонецФункции')
+$a2 = @{ 'src/configuration/CommonModules/Опись2/Ext/Module.bsl' = (New-Object 'Collections.Generic.HashSet[int]') }; [void]$a2['src/configuration/CommonModules/Опись2/Ext/Module.bsl'].Add(2)
+Check 'опись: изменён текст запроса - вопрос о правах (№196)' (((Get-AzInventory $wt $a2).Ask -join ' ') -match 'Ш - доступ')
+Put 'src/configuration/CommonModules/Опись3/Ext/Module.bsl' @('Функция Щ(М) Экспорт', '	Запрос = Новый Запрос;', '	Запрос.Текст = "ВЫБРАТЬ', '	|	К.Ссылка', '	|ИЗ Справочник.К КАК К";', '	М.Удалить(0);', '	Возврат Запрос.Выполнить();', 'КонецФункции')
+function Inv3([int]$l) { $a = @{ 'src/configuration/CommonModules/Опись3/Ext/Module.bsl' = (New-Object 'Collections.Generic.HashSet[int]') }; [void]$a['src/configuration/CommonModules/Опись3/Ext/Module.bsl'].Add($l); ((Get-AzInventory $wt $a).Ask -join ' ') }
+Check 'опись: задета строка «|ИЗ ...» текста запроса - вопрос о правах' ((Inv3 4) -match 'Щ - доступ')
+Check 'опись: задета строка Массив.Удалить - без вопроса' ((Inv3 5) -notmatch 'Щ - доступ')
 Check 'опись: изменён только заголовок - не новый' (-not @($iC.Rows)[0].New)
 Check 'опись: все строки добавлены - новый (Возврат и Конец могут совпасть со старыми)' (@($iD.Rows)[0].New -and @(InvOf @(0, 1, 2))[0].Rows[0].New)
 # требования стандартов (№187)
