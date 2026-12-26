@@ -1,0 +1,10 @@
+#!/bin/sh
+# Хук репозитория buh42-dev-standard: правка правил только со строкой журнала с ИКР от 70 (process №183).
+# Включается командой git config core.hooksPath .githooks (это делает stend/scripts/obnovit-kopii.ps1).
+root=$(git rev-parse --show-toplevel)
+for ps in pwsh powershell.exe powershell /tmp/pwsh/pwsh; do
+  if command -v "$ps" >/dev/null 2>&1; then
+    exec "$ps" -NoProfile -ExecutionPolicy Bypass -File "$root/proverka/scripts/check-standard.ps1" -Staged
+  fi
+done
+echo "Хук buh42-dev-standard: нет PowerShell, проверка ИКР не запущена - коммит остановлен"; exit 1

@@ -42,6 +42,7 @@ try {
     $ErrorActionPreference = 'Continue'
     $pullOut = & git -C $Repo pull --ff-only 2>&1
     $pullOk = ($LASTEXITCODE -eq 0)
+    & git -C $Repo config core.hooksPath .githooks 2>$null   # после $pullOk: иначе код выхода затрётся; хук правок правил: строка журнала с ИКР от 70 (process №183)
     $head = (& git -C $Repo rev-parse --short HEAD 2>$null)
     $ErrorActionPreference = 'Stop'
     Say ($pullOut | Out-String)

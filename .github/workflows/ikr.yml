@@ -1,0 +1,15 @@
+name: ИКР правок правил
+on: [push]
+jobs:
+  ikr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Строка журнала с ИКР от 70 у каждого коммита, задевшего правила (process №183)
+        shell: pwsh
+        run: |
+          $before = '${{ github.event.before }}'
+          if ($before -match '^0+$') { $range = 'origin/main..${{ github.sha }}'; if ('${{ github.ref }}' -eq 'refs/heads/main') { $range = 'HEAD~1..HEAD' } } else { $range = "$before..${{ github.sha }}" }
+          ./proverka/scripts/check-standard.ps1 -Range $range
