@@ -63,5 +63,14 @@ Check 'Конец… после Возврат допустим; «не выпо
 $CoverageExceptions = 'a.bsl:5 вызов прода'
 . ([scriptblock]::Create($bCv))
 Check 'обычное исключение допустимо' ($cvUnreach.Count -eq 0)
+# (5) №207: смена окончаний строк не делает строки задетыми - все diff задетых строк и размера с --ignore-cr-at-eol
+$dU = [regex]::Escape("@('diff', '-U0', '--no-color', '--ignore-cr-at-eol', `$Base)"); $dOld = [regex]::Escape("@('diff', '-U0', '--no-color', `$Base)")
+$dN = [regex]::Escape("@('diff', '--numstat', '--ignore-cr-at-eol', `$mb")
+Check 'задетые строки и размер - без учёта окончаний строк' ([regex]::Matches($src, $dU).Count -eq 2 -and [regex]::Matches($src, $dN).Count -eq 2 -and [regex]::Matches($src, $dOld).Count -eq 0)
+$crlf = @('Процедура А()', '	Х = 1;', '	У = 2;', 'КонецПроцедуры') -join "`r`n"
+[IO.File]::WriteAllText((Join-Path $Worktree $f), $crlf + "`r`n"); & git -C $Worktree add -A; & git -C $Worktree -c user.email=t@t -c user.name=t commit -q -m crlf
+[IO.File]::WriteAllText((Join-Path $Worktree $f), (($crlf -replace "`r`n", "`n") -replace 'У = 2', 'У = 3') + "`n")
+$hunks = @(& git -C $Worktree diff -U0 --no-color --ignore-cr-at-eol HEAD | Where-Object { $_ -match '^\+[^+]' })
+Check 'git diff --ignore-cr-at-eol: задета только изменённая строка' ($hunks.Count -eq 1 -and $hunks[0] -match 'У = 3')
 Remove-Item -Recurse -Force $Worktree
 if ($fail) { "провалов: $fail"; exit 1 } else { 'все проверки прошли'; exit 0 }

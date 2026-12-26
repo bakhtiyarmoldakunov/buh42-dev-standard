@@ -291,6 +291,30 @@ function Get-AzInventory([string]$wt, $addedByFile) {
 # Парам["Поле"]): клетки «поля нет» и «поле другого типа». Сравнение длины, начала, конца или шаблона строки в задетом
 # условии - вопрос о значении, которое проходит условие, но не из задуманного набора. Только условия рабочего кода в задетых
 # строках (Get-AzConditions); многострочное условие - одна строка.
+# №207 (проверка на E15: из четырёх полей названо одно - остальные читались в функции того же модуля, куда передан параметр):
+# поля переменной $v в тексте (Пер.Поле, Пер.Свойство("Поле"), Пер["Поле"]), элементов «Для Каждого Эл Из Пер» и, если
+# переменная передана аргументом в метод того же модуля, - поля его параметра в его теле (до $depth уровней).
+function Add-AzVarFields([string]$text, [string]$v, [string]$pre, [string[]]$ls, [int]$depth, $fl) {
+    $ve = [regex]::Escape($v)
+    foreach ($m in [regex]::Matches($text, "(?<![\wА-Яа-яЁё.])$ve\.([\wА-Яа-яЁё]+)(?![\wА-Яа-яЁё]|\s*\()")) { $x = "$pre.$($m.Groups[1].Value)"; if (-not $fl.Contains($x)) { [void]$fl.Add($x) } }
+    foreach ($m in [regex]::Matches($text, "(?<![\wА-Яа-яЁё.])$ve\.Свойство\s*\(\s*`"([^`"]+)`"")) { $x = "$pre.$($m.Groups[1].Value)"; if (-not $fl.Contains($x)) { [void]$fl.Add($x) } }
+    foreach ($m in [regex]::Matches($text, "(?<![\wА-Яа-яЁё.])$ve\s*\[\s*`"([^`"]+)`"\s*\]")) { $x = "$pre.$($m.Groups[1].Value)"; if (-not $fl.Contains($x)) { [void]$fl.Add($x) } }
+    foreach ($m in [regex]::Matches($text, "(?i)Для\s+Каждого\s+([\wА-Яа-яЁё]+)\s+Из\s+$ve\s+Цикл")) { Add-AzVarFields $text $m.Groups[1].Value "$pre[]" $ls $depth $fl }
+    if ($depth -le 0) { return }
+    foreach ($m in [regex]::Matches($text, '(?<![\wА-Яа-яЁё.])([\wА-Яа-яЁё]+)\s*\(([^()]*)\)')) {
+        $cargs = @($m.Groups[2].Value -split ',' | ForEach-Object { $_.Trim() }); $ai = [Array]::IndexOf($cargs, $v); if ($ai -lt 0) { continue }
+        $cn = [regex]::Escape($m.Groups[1].Value)
+        for ($q = 0; $q -lt $ls.Count; $q++) {
+            if ($ls[$q] -notmatch "^\s*(Процедура|Функция)\s+$cn\s*\(([^)]*)\)") { continue }
+            $cp = @($Matches[2] -split ',' | ForEach-Object { ($_ -replace '^\s*Знач\s+', '' -replace '=.*$', '').Trim() })
+            if ($ai -ge $cp.Count -or -not $cp[$ai]) { break }
+            $q1 = $q; while ($q1 + 1 -lt $ls.Count -and $ls[$q1] -notmatch '^\s*Конец(Процедуры|Функции)') { $q1++ }
+            $ct = (@($ls[$q..$q1] | ForEach-Object { $c = $_.IndexOf('//'); if ($c -ge 0) { $_.Substring(0, $c) } else { $_ } })) -join "`n"
+            Add-AzVarFields $ct $cp[$ai] $pre $ls ($depth - 1) $fl; break
+        }
+    }
+}
+
 function Get-AzCellAsks($conds, $rows, [string]$wt = '', $addedByFile = $null) {
     $ask = New-Object Collections.ArrayList
     foreach ($c in @($conds | Where-Object { $_.Signs -ge 2 })) {
@@ -323,6 +347,11 @@ function Get-AzCellAsks($conds, $rows, [string]$wt = '', $addedByFile = $null) {
             foreach ($m in [regex]::Matches($addTxt, "(?<![\wА-Яа-яЁё.])$ve\.Свойство\s*\(\s*`"([^`"]+)`"")) { $x = "$pre.$($m.Groups[1].Value)"; if (-not $fl.Contains($x)) { [void]$fl.Add($x) } }
             foreach ($m in [regex]::Matches($addTxt, "(?<![\wА-Яа-яЁё.])$ve\s*\[\s*`"([^`"]+)`"\s*\]")) { $x = "$pre.$($m.Groups[1].Value)"; if (-not $fl.Contains($x)) { [void]$fl.Add($x) } }
         }
+        # №207: параметр передан в метод того же модуля - поля из его тела (2 уровня)
+        foreach ($v in $names) {
+            $cf = New-Object Collections.ArrayList; $own = New-Object Collections.ArrayList
+            Add-AzVarFields $addTxt $v $v $ls 2 $cf; Add-AzVarFields $addTxt $v $v $ls 0 $own
+            foreach ($x in $cf) { if (-not $own.Contains($x) -and -not $fl.Contains($x)) { [void]$fl.Add($x) } } }
         if ($fl.Count) { [void]$ask.Add("  - $($r.File):$($r.Line) поля входа $($r.Name): $($fl -join ', ') - по каждому полю клетки «поля нет» и «поле другого типа»: тест или находка (О4)") }
     }
     return , $ask

@@ -24,7 +24,7 @@ $skip = '^\s*$|^\s*//|^\s*[#&]|^\s*((Асинх|Async)\s+)?(Процедура|�
 
 # Измененные строки: путь -> список @(номер, текст)
 $changed = [ordered]@{}
-$diff = git -c core.quotepath=off -C $Worktree diff -U0 --no-color --no-ext-diff --diff-filter=AMR $mb -- '*.bsl'
+$diff = git -c core.quotepath=off -C $Worktree diff -U0 --no-color --no-ext-diff --ignore-cr-at-eol --diff-filter=AMR $mb -- '*.bsl'
 if ($LASTEXITCODE) { 'git diff не удался'; exit 2 }
 $file = $null; $n = 0
 foreach ($l in $diff) {

@@ -240,7 +240,7 @@ else {
     # №200: строки, задетые диффом (по файлам, с 1). Сверх числа старых новыми считаются замечания на задетых строках, а не
     # первые по порядку: иначе старое замечание ниже по файлу выдавалось новым (!222, АрхивДокументов 7730, 7850, 8552).
     $touchB = @{}; $tcur = ''
-    foreach ($l in @(Invoke-GitText @('diff', '-U0', '--no-color', $Base))) {
+    foreach ($l in @(Invoke-GitText @('diff', '-U0', '--no-color', '--ignore-cr-at-eol', $Base))) {   # №207: смена окончаний строк - не задетая строка
         if ($l -match '^\+\+\+ b/(.*)$') { $tcur = $Matches[1]; $touchB[$tcur] = New-Object 'Collections.Generic.HashSet[int]'; continue }
         if ($tcur -and $l -match '^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))?') {
             $ts = [int]$Matches[1]; $tn = if ($Matches[2]) { [int]$Matches[2] } else { 1 }
@@ -570,7 +570,7 @@ else {
 # --- (д) запрещенное в диффе: данные клиентов, секреты, правки только пробелов и переводов строк, чужие файлы
 $added = New-Object Collections.ArrayList   # (файл, строка, текст) - текст в отчет не пишется
 $cur = ''; $ln = 0
-foreach ($l in (Invoke-GitText @('diff', '-U0', '--no-color', $Base))) {
+foreach ($l in (Invoke-GitText @('diff', '-U0', '--no-color', '--ignore-cr-at-eol', $Base))) {   # №207: окончания строк не делают строку изменённой (их ловит шаг «д»)
     if ($l -match '^\+\+\+ b/(.*)$') { $cur = $Matches[1]; continue }
     if ($l -match '^@@ -\d+(?:,\d+)? \+(\d+)') { $ln = [int]$Matches[1]; continue }
     if ($l.StartsWith('+') -and -not $l.StartsWith('+++')) { [void]$added.Add(@($cur, $ln, $l.Substring(1))); $ln++ }
@@ -962,7 +962,7 @@ $sizeRef = if ($SizeBase.Trim()) { $SizeBase.Trim() } else { $Base }
 $mb = (& git -c core.quotepath=off -C $Worktree merge-base HEAD $sizeRef 2>$null) -join ''
 if (-not $mb) { $mb = $sizeRef }
 $sizeAdd = 0; $sizeDel = 0
-foreach ($l in (Invoke-GitText @('diff', '--numstat', $mb, '--', 'src/', ':!src/extensions/Buh42_CRM_Tests/', ':!src/extensions/YAXUNIT/'))) {
+foreach ($l in (Invoke-GitText @('diff', '--numstat', '--ignore-cr-at-eol', $mb, '--', 'src/', ':!src/extensions/Buh42_CRM_Tests/', ':!src/extensions/YAXUNIT/'))) {
     $c = $l -split "`t"
     if ($c.Count -ge 3 -and $c[2] -like '*.bsl' -and $c[0] -match '^\d+$') { $sizeAdd += [int]$c[0]; $sizeDel += [int]$c[1] }
 }
@@ -1002,7 +1002,7 @@ if ($cmCand.Count) {
 }
 # <комм-имена-конец>
 $sizeTestAdd = 0; $sizeTestDel = 0
-foreach ($l in (Invoke-GitText @('diff', '--numstat', $mb, '--', 'src/extensions/Buh42_CRM_Tests/'))) {
+foreach ($l in (Invoke-GitText @('diff', '--numstat', '--ignore-cr-at-eol', $mb, '--', 'src/extensions/Buh42_CRM_Tests/'))) {
     $c = $l -split "`t"; if ($c.Count -ge 3 -and $c[2] -like '*.bsl' -and $c[0] -match '^\d+$') { $sizeTestAdd += [int]$c[0]; $sizeTestDel += [int]$c[1] }
 }
 foreach ($f in (Invoke-GitText @('ls-files', '--others', '--exclude-standard', '--', 'src/extensions/Buh42_CRM_Tests/'))) {
