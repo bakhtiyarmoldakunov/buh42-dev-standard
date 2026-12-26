@@ -267,3 +267,40 @@ function Test-AzReviewRounds([string[]]$files, [string]$wt, [object]$testText = 
     foreach ($id in $open.Keys) { [void]$bad.Add("  - Н$id из круга $($open[$id]) не закрыта к последнему кругу") }
     return , $bad
 }
+
+# Требования стандартов машиной (№187, мера Р6м): то, чего нет в анализаторе (ОбменДанными.Загрузка и «Отказ = Ложь» он
+# проверяет сам: DataExchangeLoading, UsingCancelParameter), - места в задетых методах рабочего кода, по которым ревьюер обязан
+# ответить «исправить» или «не ошибка: почему». Сначала только вопрос: числа ложных срабатываний на нашем коде нет.
+function Get-AzStandardAsks([string]$wt, $addedByFile) {
+    $ask = New-Object Collections.ArrayList
+    $extRx = 'ВызватьИнструмент\s*\(|Новый\s+(HTTPСоединение|WSПрокси|FTPСоединение|ИнтернетПочта|COMОбъект)(?![\wА-Яа-яЁё])|\.ВызватьHTTPМетод\s*\(|\.ОтправитьДляОбработки\s*\('
+    foreach ($f in @($addedByFile.Keys | Sort-Object)) {
+        if ($f -like 'src/extensions/Buh42_CRM_Tests/*' -or $f -like 'src/extensions/YAXUNIT/*') { continue }
+        $full = Join-Path $wt $f; if (-not (Test-Path -LiteralPath $full)) { continue }
+        $raw = [IO.File]::ReadAllLines($full)
+        $sts = @(Get-BslStatements $raw)
+        $m0 = -1; $mName = ''; $mAnn = @(); $inTr = $false; $mTouched = $false; $mBody = New-Object Collections.ArrayList
+        foreach ($st in $sts) {
+            $c = $st.Code
+            $hit = $false; for ($k = $st.Start; $k -le $st.End; $k++) { if ($addedByFile[$f].Contains($k)) { $hit = $true; break } }
+            if ($c -match '^\s*(Асинх\s+)?(Процедура|Функция)\s+([\wА-Яа-яЁё]+)') {
+                $m0 = $st.Start; $mName = $Matches[3]; $inTr = $false; $mTouched = $hit; [void]$mBody.Clear()
+                $mAnn = @(); $k = $st.Start - 1; while ($k -ge 0 -and $raw[$k] -match '^\s*&') { $mAnn += $raw[$k].Trim(); $k-- }
+                continue
+            }
+            if ($hit) { $mTouched = $true }
+            [void]$mBody.Add($c)
+            if ($c -match 'НачатьТранзакцию\s*\(') { $inTr = $true }
+            if ($c -match '(ЗафиксироватьТранзакцию|ОтменитьТранзакцию)\s*\(') { $inTr = $false }
+            if ($hit -and $c -match '(?<![\wА-Яа-яЁё.])ОписаниеОшибки\s*\(') { [void]$ask.Add("  - ${f}:$($st.Start + 1) ОписаниеОшибки(): вместо неё ИнформацияОбОшибке(): в журнал ПодробноеПредставлениеОшибки, пользователю КраткоеПредставлениеОшибки (№187)") }
+            if ($hit -and $inTr -and $c -match $extRx) { [void]$ask.Add("  - ${f}:$($st.Start + 1) внешний вызов внутри транзакции: транзакция держит блокировки, пока ждёт ответа; вызов до НачатьТранзакцию или после фиксации (№187)") }
+            if ($c -match '^\s*Конец(Процедуры|Функции)' -and $m0 -ge 0) {
+                $body = $mBody -join "`n"
+                if ($mTouched -and @($mAnn | Where-Object { $_ -match '^&Вместо' }).Count -and $body -notmatch 'ПродолжитьВызов\s*\(') {
+                    [void]$ask.Add("  - ${f}:$($m0 + 1) $mName с &Вместо без ПродолжитьВызов: типовой метод не выполняется совсем - так задумано? (№187)") }
+                $m0 = -1
+            }
+        }
+    }
+    return , $ask
+}

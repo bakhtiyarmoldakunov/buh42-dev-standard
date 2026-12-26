@@ -6,7 +6,9 @@
         "maxValuedParamsCount": 3
       },
       "MagicNumber": false,
-      "NestedFunctionInParameters": false
+      "NestedFunctionInParameters": false,
+      "FieldsFromJoinsWithoutIsNull": true,
+      "MissingTempStorageDeletion": true
     }
   }
 }

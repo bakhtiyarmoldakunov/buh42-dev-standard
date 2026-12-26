@@ -148,6 +148,7 @@ $OldBranch185 = [bool]($firstOwn185 -and [DateTimeOffset]::Parse($firstOwn185) -
 # Корни, где анализатор видит метаданные (№185): основная конфигурация у новых веток; расширения - только с -BslWithMetadata
 # (пока не проверены ложные «нет объекта» на втором компьютере); -BslNoMetadata - прежний способ для всех.
 $MetaRoots = @(if (-not $BslNoMetadata) { if ($BslWithMetadata -or -not $OldBranch185) { 'src/configuration' } }) + @(if ($BslWithMetadata -and -not $BslNoMetadata) { 'src/extensions/*' })
+$script:bslAsk = @()   # №187: находки анализатора, по которым ревьюер обязан ответить
 # --- (б) BSL LS по измененным .bsl: версия ветки и версия базы, новые замечания - разница
 $bsl = @($changed | Where-Object { $_ -like '*.bsl' -and (Test-Path -LiteralPath (Join-Path $Worktree $_)) })
 if ($bsl.Count -eq 0) { Step 'б. BSL LS' $true 'измененных .bsl нет' }
@@ -236,7 +237,12 @@ else {
         'UsingHardcodeNetworkAddress', 'CodeOutOfRegion', 'NonExportMethodsInApiRegion', 'UsageWriteLogEvent', 'UnreachableCode',
         'FunctionShouldHaveReturn', 'AllFunctionPathMustHaveReturn', 'EmptyCodeBlock', 'IfElseDuplicatedCodeBlock', 'DisableSafeMode', 'NumberOfParams',
         'ExecuteExternalCodeInCommonModule')
-    $blocking = @($new | Where-Object { ($_.Code -in $substantial -or ($_.Severity -eq 'Error')) -and
+    # №187 (мера Р6м): требования стандартов, по которым пока нет числа ложных срабатываний на нашем коде, - не блокируют,
+    # ревьюер обязан ответить по каждой строке (е2 сверяет ответ в отчётах кругов). Две из них включены в настройке.
+    $answerRequired = @('IsInRoleMethod', 'FieldsFromJoinsWithoutIsNull', 'SelectTopWithoutOrderBy', 'LogicalOrInJoinQuerySection', 'RefOveruse',
+        'QueryNestedFieldsByDot', 'MissingTempStorageDeletion', 'UnusedLocalMethod', 'UsingCancelParameter')
+    $script:bslAsk = @($new | Where-Object { $_.Code -in $answerRequired } | Sort-Object File, Line | ForEach-Object { "  - $($_.File):$($_.Line) $($_.Code): ответ ревьюера обязателен - исправить или «не ошибка: почему» (№187)" })
+    $blocking = @($new | Where-Object { ($_.Code -in $substantial -or ($_.Severity -eq 'Error')) -and $_.Code -notin $answerRequired -and
         -not ($_.Code -eq 'UsingHardcodeSecretInformation' -and $_.File -like 'src/extensions/Buh42_CRM_Tests/*') -and
         -not ($_.Code -eq 'UnusedLocalVariable' -and $_.File -like '*/Form/Module.bsl') })
     $lines = $new | Group-Object Code | Sort-Object Count -Descending | ForEach-Object { "$($_.Name): $($_.Count)" }
@@ -845,7 +851,8 @@ if (Test-Path -LiteralPath $azFile) {
     foreach ($azx in $azLoop.Direct) { [void]$d10.Add($azx) }; foreach ($azx in $azLoop.Indirect) { [void]$d10w.Add($azx) }
     $azInv = Get-AzInventory $Worktree $addedByFile
     $azRows = @($azInv.Rows); foreach ($azx in $azInv.Unused) { [void]$d11.Add($azx) }
-    $azAsk = @($azInv.Ask); foreach ($azx in $azAsk) { [void]$warn6.Add($azx) }
+    $azStd = Get-AzStandardAsks $Worktree $addedByFile   # ArrayList: через переменную, @(функция) дал бы массив из одного списка
+    $azAsk = @($azInv.Ask) + @($azStd) + @($script:bslAsk); foreach ($azx in $azAsk) { [void]$warn6.Add($azx) }
     $azConds = Get-AzConditions $Worktree $addedByFile   # ArrayList: без @(), иначе массив из одного списка
     $azOk = $true
 }
@@ -1105,8 +1112,10 @@ $revText = $(if ($Review) { "раунд и итог: $Review" + $(if (-not $revO
 $revRound = if ($Review -match '^(\d+)') { [int]$Matches[1] } else { 0 }
 $ReviewRounds = @($ReviewRounds | ForEach-Object { $_ -split ',' } | Where-Object { $_ -and $_.Trim() } | ForEach-Object { $_.Trim() })   # -File передаёт список одной строкой
 # Тесты, которые эта правка добавила или изменила: «Н№ закрыта … тест X» засчитывается только ими.
-$azTestText = (@($added | Where-Object { $_[0] -like 'src/extensions/Buh42_CRM_Tests/*' } | ForEach-Object { $_[2] }) -join "`n")
-if ($azOk -and ($ReviewRounds.Count -or ($revRound -ge 2 -and -not $OldBranch186))) {
+$azTestText = (@($added | Where-Object { $_[0] -like 'src/extensions/Buh42_CRM_Tests/*' } | ForEach-Object { $_[2] }) -join "`n") +
+    "`n" + (@($azRows | Where-Object { $_.File -like 'src/extensions/Buh42_CRM_Tests/*' } | ForEach-Object { $_.Name }) -join "`n")   # и тесты, у которых изменено тело (№187)
+# Строки, на которые ревьюер обязан ответить (опись, стандарты), требуют отчёты кругов и при первом круге (№187).
+if ($azOk -and ($ReviewRounds.Count -or (($revRound -ge 2 -or $azAsk.Count) -and -not $OldBranch186))) {
     if ($ReviewRounds.Count -ne $revRound) { $revOk = $false; $revText += "`nотчётов кругов (-ReviewRounds): $($ReviewRounds.Count), круг $revRound - нужен отчёт каждого круга (№186)" }
     $revBad = Test-AzReviewRounds $ReviewRounds $Worktree $azTestText $FeatureJournal
     # Опасные сочетания из описи (д6 «право», «источник текста») - ответ ревьюера по каждой строке в отчётах кругов.
