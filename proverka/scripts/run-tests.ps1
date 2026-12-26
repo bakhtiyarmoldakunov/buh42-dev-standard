@@ -1,7 +1,7 @@
 ﻿# Прогон всех тестов proverka/tests в той версии PowerShell, которой запущен (№191). Код 0 - все прошли.
 # Запуск: powershell -File proverka/scripts/run-tests.ps1  или  pwsh -File proverka/scripts/run-tests.ps1
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-if (-not (& git config user.email)) { & git config --global user.email ci@example.invalid; & git config --global user.name ci }
+if ($env:CI -and -not (& git config user.email)) { & git config --global user.email ci@example.invalid; & git config --global user.name ci }
 $ps = (Get-Process -Id $PID).Path
 Write-Output "PowerShell $($PSVersionTable.PSVersion) ($ps)"
 $fail = @()
